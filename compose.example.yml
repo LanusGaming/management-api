@@ -17,13 +17,23 @@ services:
       ASPNETCORE_ENVIRONMENT: "Production"
       ConnectionStrings__DefaultConnection: "Host=dashboard_database;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}"
       Jwt__Authority: "http://auth_api:8080"
+      TZ: "Europe/Berlin"
+      Notifications__Ntfy__Url: "http://ntfy"
+      Notifications__Ntfy__Token: "${NTFY_TOKEN}"
+      Notifications__Email__To: "${MONITORING_EMAIL}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Plugin files (docs/plugins.md); read-only for now
+      - /mnt/user/appdata/dashboard/plugins:/plugins:ro
       # Host metrics: interfaces, sensors, RAPL, cgroups; Unraid's disk names
       - /sys:/host/sys:ro
       - /var/local/emhttp:/host/emhttp:ro
       # Per-container file I/O totals written by fileio_tracer (RAM-backed /tmp on Unraid)
       - /tmp/fileio:/run/fileio:ro
+    networks:
+      - default
+      - ntfy   # notifications (http://ntfy)
+      - smtp   # fallback emails (the postfix relay)
     depends_on:
       - dashboard_database
       - auth_api
@@ -81,3 +91,9 @@ networks:
   default:
     name: dashboard
     driver: bridge
+  ntfy:
+    name: ntfy
+    external: true
+  smtp:
+    name: smtp
+    external: true

@@ -1,0 +1,27 @@
+# Default notification settings per severity (docs/plugins.md, section 6).
+# Every setting must be present: this file is the default. Plugins override single settings
+# per severity or per event in their own `notifications:` section.
+
+critical:
+  on_trigger:
+    ntfy:  { enabled: true,  priority: urgent,  topic: server, delay: 0s, cooldown: 0s, repeat: off, fallback: email }
+    email: { enabled: false, important: true,   delay: 0s, cooldown: 0s, repeat: off }
+  on_end:
+    ntfy:  { enabled: true,  priority: low,     topic: server, delay: 0s, cooldown: 0s, fallback: off }
+    email: { enabled: false, important: false,  delay: 0s, cooldown: 0s }
+
+warning:
+  on_trigger:
+    ntfy:  { enabled: true,  priority: default, topic: server, delay: 0s, cooldown: 0s, repeat: off, fallback: email }
+    email: { enabled: false, important: false,  delay: 0s, cooldown: 0s, repeat: off }
+  on_end:
+    ntfy:  { enabled: true,  priority: low,     topic: server, delay: 0s, cooldown: 0s, fallback: off }
+    email: { enabled: false, important: false,  delay: 0s, cooldown: 0s }
+
+info:
+  on_trigger:
+    ntfy:  { enabled: true,  priority: low,     topic: server, delay: 0s, cooldown: 0s, repeat: off, fallback: off }
+    email: { enabled: false, important: false,  delay: 0s, cooldown: 0s, repeat: off }
+  on_end:
+    ntfy:  { enabled: false, priority: low,     topic: server, delay: 0s, cooldown: 0s, fallback: off }
+    email: { enabled: false, important: false,  delay: 0s, cooldown: 0s }

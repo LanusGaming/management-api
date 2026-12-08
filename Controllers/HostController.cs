@@ -16,9 +16,9 @@ public class HostController : ControllerBase
 {
     private readonly IConfiguration _configuration;
     private readonly AppDbContext _context;
-    private readonly MetricsBroadcaster<HostSummary> _broadcaster;
+    private readonly Broadcaster<HostSummary> _broadcaster;
 
-    public HostController(IConfiguration configuration, AppDbContext context, MetricsBroadcaster<HostSummary> broadcaster)
+    public HostController(IConfiguration configuration, AppDbContext context, Broadcaster<HostSummary> broadcaster)
     {
         _configuration = configuration;
         _context = context;

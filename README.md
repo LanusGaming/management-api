@@ -24,7 +24,7 @@ to a separate [auth-api](../auth-api) service — this API only validates the JW
   hits count as reads; memory-mapped files, io_uring and sendfile/splice aren't counted. While the
   tracer isn't running, the file I/O values are null.
 - Each poll is persisted to Postgres/TimescaleDB (only for containers with `UptimeSeconds > 0`,
-  i.e. currently running) and pushed to any subscribed SSE clients via `MetricsBroadcaster`,
+  i.e. currently running) and pushed to any subscribed SSE clients via `Broadcaster`,
   an in-memory pub/sub over `System.Threading.Channels`, which also keeps the latest snapshot
   for `GET /api/containers`.
 
@@ -90,6 +90,46 @@ bytes per second. Shape: `{ from, to, bucketSeconds, series: { metric: [points] 
 REST responses use camelCase; the SSE streams serialize with `JsonSerializer` defaults, so their
 fields are PascalCase (`CpuPercent`, `NetworkRxBytesPerSecond`, …), which the dashboard relies on.
 
+Plugin events, states and notifications (see [Plugins](#plugins-and-notifications)):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/events` | events, newest first; filters `plugin`, `name`, `key`, `severity`, `range` or `from`/`to`; paged with `limit` (default 100, max 1000) and `before` (an id) |
+| `GET /api/events/stream` | live: `{ Type: "occurred", Event, State }` and `{ Type: "ended", State }` (SSE, `access_token` accepted) |
+| `GET /api/states` | states overlapping the window; `open=true` for what's broken now; same filters and paging |
+| `POST /api/states/{id}/end` | ends an open state by hand (recorded as `manual`, no push) |
+| `GET /api/plugins` | loaded plugins, their errors, sources, the folder's errors, Docker connection |
+| `POST /api/plugins/reload` | reloads the plugin folder now (normally the file watcher does it) |
+| `GET /api/notifications` | pushes and emails with status (`sent`, `failed`, `suppressed`, `cancelled`) and reason; filters `status`, `channel`, `plugin`, `name`, time, paging |
+| `POST /api/notifications/test?channel=ntfy\|email` | sends a test through the real channel and returns the result |
+
+Event and state `data` uses the stored JSON format: durations are `{"$duration": seconds}`, times
+`{"$time": "ISO 8601"}`.
+
+## Plugins and notifications
+
+Everything app-specific (which events exist, when something is a problem, who gets told) lives in
+YAML plugin files, specified in [docs/plugins.md](docs/plugins.md). In short:
+
+- **Sources** connect to something and emit outputs with declared data (so far `docker`: Docker's
+  event stream plus the current state after every connect; and `plugin`: `loaded`).
+- **Events** fire `on` source outputs or other events, `if` a condition holds, with `within`,
+  `count`, `first` and `last` over time windows. An event with `end` is a state; an event with a
+  severity notifies.
+- **Notifications** go to ntfy (and email) with per-severity defaults from
+  `notifications.default.yaml`, overridable per plugin and per event: delay, end delay, cooldown,
+  repeat, retries with email fallback.
+
+Code: `Plugins/Language` (parser, checker, evaluator), `Plugins/Loading` (files → checked plugin),
+`Plugins/Runtime` (the engine), `Plugins/Storage` (Events/States/PendingChecks tables),
+`Plugins/Sources`, `Plugins/Hosting` (folder watching, one queue per plugin, the built-in plugin
+`plugins` for the API's own errors), `Notifier` (scheduling and sending). The shipped plugin files
+are in `shipped-plugins/`; the folder the API reads is `Plugins:Path` (default `/plugins`).
+
+Tests: `dotnet test tests/Management.Api.Tests`; they also run in the Docker build, so a failing
+test stops the image. The database tests only run with `MGMT_TEST_DB` set to a throwaway
+TimescaleDB connection string and are skipped otherwise.
+
 ## Host metrics
 
 | Metric | Unit | Source |
@@ -121,6 +161,13 @@ ConnectionStrings__DefaultConnection=<postgres connection string>
 Jwt__Authority=<auth-api base URL>
 MetricsCollectionIntervalMillis=1000
 DefaultHistoryRange=1h
+TZ=Europe/Berlin                                  # times in messages
+Plugins__Path=/plugins
+Notifications__Ntfy__Url=http://ntfy
+Notifications__Ntfy__Token=<write-only ntfy token>
+Notifications__Email__To=<address for fallback emails>
+Notifications__Email__From=Server monitoring <noreply@patrick-dev.net>
+Notifications__ClickUrl=https://dashboard.patrick-dev.net
 ```
 
 ```

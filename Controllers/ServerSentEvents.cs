@@ -6,7 +6,7 @@ namespace Management.Api.Controllers;
 public static class ServerSentEvents
 {
     // Streams every snapshot the broadcaster publishes until the client disconnects
-    public static async Task StreamAsync<T>(HttpResponse response, MetricsBroadcaster<T> broadcaster, CancellationToken cancellationToken)
+    public static async Task StreamAsync<T>(HttpResponse response, Broadcaster<T> broadcaster, CancellationToken cancellationToken)
         where T : class
     {
         response.Headers["Content-Type"] = "text/event-stream";

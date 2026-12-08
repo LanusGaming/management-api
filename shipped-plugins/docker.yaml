@@ -1,0 +1,66 @@
+description: Container crashes, out-of-memory kills and failing healthchecks
+
+sources:
+  docker:
+    type: docker
+    include: ["*"]
+    exclude: []
+    emits:
+      event:
+        key: container
+        data:
+          container: event.Actor.Attributes.name
+          action:    before(event.Action, ":")             # "health_status: unhealthy" → "health_status"
+          health:    choose(event.Action == "state", event.Actor.Attributes.health, trim(after(event.Action, ":")))
+          status:    event.Actor.Attributes.status          # only on synthetic "state"
+          exit_code: int(event.Actor.Attributes.exitCode)
+          image:     event.Actor.Attributes.image
+          image_id:  event.Actor.Attributes.imageId
+
+events:
+  # Building blocks: no severity, never notify
+  kill:      on docker.event if docker.event.action == "kill"
+  die:       on docker.event if docker.event.action == "die" -> *
+  start:     on docker.event if docker.event.action == "start"
+  running:   on docker.event if docker.event.action == "state" && docker.event.status == "running"
+  oom:       on docker.event if docker.event.action == "oom"
+  create:    on docker.event if docker.event.action == "create" -> *
+  destroy:   on docker.event if docker.event.action == "destroy" -> *
+  unhealthy: on docker.event if docker.event.health == "unhealthy"
+  healthy:   on docker.event if docker.event.health == "healthy"
+
+  # A die that nobody asked for: no kill in the 30 s before it
+  unexpected_die: on die if !within(-30s, kill) -> *
+
+  crashed: |
+    warning on unexpected_die if unexpected_die.exit_code != 0 -> *
+    message "{{ key }} crashed (exit code {{ exit_code }})"
+    end on start, running if !within(2m, die) message "{{ key }} has been running again for 2 min"
+
+  crash_loop: |
+    critical on unexpected_die if count(-10m, unexpected_die) >= 3 -> *
+    message "{{ key }} crashed {{ count(-10m, unexpected_die) }} times in 10 min"
+    end on start, running if !within(10m, die)
+
+  down: |
+    critical on unexpected_die if !within(60s, start) -> *
+    message "{{ key }} stopped unexpectedly (exit code {{ exit_code }}) and didn't come back"
+    end on start, running message "{{ key }} is running again after {{ duration }}"
+
+  out_of_memory: |
+    critical on oom
+    message "{{ key }} was killed for running out of memory"
+    end on start, running if !within(2m, die)
+
+  # Recreated with a different image (e.g. by the 04:00 updates); kept for the reports
+  updated: |
+    debug on create if within(-5m, destroy) && last(-5m, destroy).image_id != create.image_id
+    -> *, old_image_id = last(-5m, destroy).image_id
+    message "{{ key }} was updated to a new image"
+
+  unhealthy_container: |
+    warning on unhealthy
+    message "{{ key }} is unhealthy"
+    end on healthy message "{{ key }} is healthy again after {{ duration }}"
+
+# No notifications section: the severity defaults apply.

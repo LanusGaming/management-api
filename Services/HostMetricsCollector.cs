@@ -14,7 +14,7 @@ namespace Management.Api.Services;
 public partial class HostMetricsCollector : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly MetricsBroadcaster<HostSummary> _broadcaster;
+    private readonly Broadcaster<HostSummary> _broadcaster;
     private readonly TimeSpan _interval;
     private readonly string _procPath;
     private readonly string _sysPath;
@@ -34,7 +34,7 @@ public partial class HostMetricsCollector : BackgroundService
     // Sources that failed, so a missing mount is logged once instead of every second
     private readonly HashSet<string> _failingSources = new();
 
-    public HostMetricsCollector(IConfiguration configuration, IServiceScopeFactory scopeFactory, MetricsBroadcaster<HostSummary> broadcaster)
+    public HostMetricsCollector(IConfiguration configuration, IServiceScopeFactory scopeFactory, Broadcaster<HostSummary> broadcaster)
     {
         _scopeFactory = scopeFactory;
         _broadcaster = broadcaster;

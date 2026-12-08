@@ -3,7 +3,7 @@
 namespace Management.Api.Services;
 
 // In-memory pub/sub for live snapshots: one instance for container summaries, one for host metrics
-public class MetricsBroadcaster<T> where T : class
+public class Broadcaster<T> where T : class
 {
     private readonly List<Channel<T>> _clients = new();
     private readonly object _lock = new();

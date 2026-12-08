@@ -27,9 +27,9 @@ public class ContainersController : ControllerBase
 
     private readonly IConfiguration _configuration;
     private readonly AppDbContext _context;
-    private readonly MetricsBroadcaster<List<ContainerSummary>> _broadcaster;
+    private readonly Broadcaster<List<ContainerSummary>> _broadcaster;
 
-    public ContainersController(IConfiguration configuration, AppDbContext context, MetricsBroadcaster<List<ContainerSummary>> broadcaster)
+    public ContainersController(IConfiguration configuration, AppDbContext context, Broadcaster<List<ContainerSummary>> broadcaster)
     {
         _configuration = configuration;
         _context = context;

@@ -78,7 +78,7 @@ public record HistoryWindow(DateTime From, DateTime To, string Table, bool IsRaw
     }
 
     // "<number><unit>", e.g. 90m, 36h, 7d; null when invalid
-    private static TimeSpan? ParseRange(string range)
+    public static TimeSpan? ParseRange(string range)
     {
         if (range.Length < 2 || !int.TryParse(range[..^1], out var value) || value <= 0)
             return null;

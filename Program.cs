@@ -1,5 +1,10 @@
 using Management.Api.Data;
 using Management.Api.DTOs;
+using Management.Api.Notifier;
+using Management.Api.Plugins.Hosting;
+using Management.Api.Plugins.Runtime;
+using Management.Api.Plugins.Sources;
+using Management.Api.Plugins.Storage;
 using Management.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -12,11 +17,30 @@ builder.Services.AddControllers();
 builder.Services.AddDbContext<AppDbContext>(options =>
    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-builder.Services.AddSingleton<MetricsBroadcaster<List<ContainerSummary>>>();
-builder.Services.AddSingleton<MetricsBroadcaster<HostSummary>>();
+builder.Services.AddSingleton<Broadcaster<List<ContainerSummary>>>();
+builder.Services.AddSingleton<Broadcaster<HostSummary>>();
 builder.Services.AddSingleton<FileIoReader>();
 builder.Services.AddHostedService<MetricsCollector>();
 builder.Services.AddHostedService<HostMetricsCollector>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<DockerClient>();
+
+// Plugins (docs/plugins.md)
+builder.Services.AddSingleton<DatabaseEventStore>();
+builder.Services.AddSingleton<IEventStore>(services => services.GetRequiredService<DatabaseEventStore>());
+builder.Services.AddSingleton<IDockerEvents, DockerEventStream>();
+builder.Services.AddSingleton<PluginHost>();
+builder.Services.AddSingleton<Broadcaster<EventStreamItem>>();
+builder.Services.AddSingleton<IEventSubscriber, EventStream>();
+
+// Notifications (docs/plugins.md, section 6)
+builder.Services.AddSingleton<INotificationStore, DatabaseNotificationStore>();
+builder.Services.AddSingleton<INotificationSender, NtfySender>();
+builder.Services.AddSingleton<INotificationSender, EmailSender>();
+builder.Services.AddSingleton<NotificationService>();
+builder.Services.AddSingleton<IEventSubscriber>(services => services.GetRequiredService<NotificationService>());
+builder.Services.AddHostedService(services => services.GetRequiredService<NotificationService>());
+builder.Services.AddHostedService(services => services.GetRequiredService<PluginHost>());
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -35,7 +59,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnMessageReceived = ctx =>
             {
                 if ((ctx.Request.Path.StartsWithSegments("/api/containers/stream")
-                        || ctx.Request.Path.StartsWithSegments("/api/host/stream"))
+                        || ctx.Request.Path.StartsWithSegments("/api/host/stream")
+                        || ctx.Request.Path.StartsWithSegments("/api/events/stream"))
                     && ctx.Request.Query.TryGetValue("access_token", out var token))
                 {
                     ctx.Token = token;

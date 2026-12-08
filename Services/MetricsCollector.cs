@@ -3,7 +3,6 @@ using Management.Api.DTOs;
 using Management.Api.Models;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using System.Collections.Concurrent;
-using System.Net.Sockets;
 using System.Text.Json;
 
 namespace Management.Api.Services;
@@ -12,7 +11,7 @@ public class MetricsCollector : BackgroundService
 {
     private readonly IConfiguration _configuration;
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly MetricsBroadcaster<List<ContainerSummary>> _broadcaster;
+    private readonly Broadcaster<List<ContainerSummary>> _broadcaster;
     private readonly FileIoReader _fileIoReader;
     private readonly HttpClient _dockerClient;
     private readonly TimeSpan _interval;
@@ -25,34 +24,13 @@ public class MetricsCollector : BackgroundService
         long? FileReadBytes, long? FileWriteBytes, DateTime RecordedAt);
 
     public MetricsCollector(IConfiguration configuration, IServiceScopeFactory scopeFactory,
-        MetricsBroadcaster<List<ContainerSummary>> broadcaster, FileIoReader fileIoReader)
+        Broadcaster<List<ContainerSummary>> broadcaster, FileIoReader fileIoReader, DockerClient docker)
     {
         _configuration = configuration;
         _scopeFactory = scopeFactory;
         _broadcaster = broadcaster;
         _fileIoReader = fileIoReader;
-
-        var handler = new SocketsHttpHandler
-        {
-            ConnectCallback = async (context, cancelationToken) =>
-            {
-                var socket = new Socket(
-                    AddressFamily.Unix,
-                    SocketType.Stream,
-                    ProtocolType.Unspecified);
-
-                await socket.ConnectAsync(
-                    new UnixDomainSocketEndPoint(configuration["Docker:SocketPath"]!),
-                    cancelationToken);
-
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-        };
-
-        _dockerClient = new HttpClient(handler)
-        {
-            BaseAddress = new Uri("http://localhost") // Base address is required but won't be used
-        };
+        _dockerClient = docker.Http;
 
         _interval = TimeSpan.FromMilliseconds(configuration.GetValue<long>("MetricsCollectionIntervalMillis"));
     }
