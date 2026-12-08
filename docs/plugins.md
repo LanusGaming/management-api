@@ -78,8 +78,14 @@ QUOTED="value with spaces"
 - One `NAME=value` per line, optional double quotes, `#` starts a comment line.
 - `${NAME}` is replaced with the value from **this plugin's own `.env`**. Nothing else is visible:
   not management_api's environment, not other plugins' variables.
-- `${NAME}` is only allowed in **source configuration values** (e.g. a token or a path). It is
-  not allowed in expressions, data or messages, so a secret can't end up in an event or a push.
+- `${NAME}` is allowed anywhere in **`sources`** except `type`: settings (a token, a path),
+  `cron` schedules, `key` and `data`. It is not allowed in `events` or `notifications`.
+- The value is pasted in as text before the line is read. In settings that's all there is to it;
+  in expressions (`key`, `data`) a text value needs quotes around it: `key: '"${PLAN}"'`,
+  `if name == "${CONTAINER}"`. Values containing `"` would break out of such a string, so keep
+  them simple.
+- A secret used in `data` becomes part of every event of that output (and can end up in pushes);
+  keep tokens in settings.
 - An unknown variable is a load error.
 - Changing `.env` reloads the plugin; the API itself doesn't restart.
 
@@ -94,7 +100,7 @@ sources:
     <type-specific settings>
     emits:
       <output name>:
-        key: <data field name>        # optional
+        key: <expression>             # optional: a data field, or e.g. '"fixed"'
         data:
           <field>: <expression over the raw input>
 ```
@@ -106,8 +112,12 @@ sources:
   JSON). **Only fields declared here exist from then on.**
 - Every output also has `time` (when it happened, as reported by the source; otherwise when it
   was received).
-- `key` names the data field that identifies *what* the output is about (a container, a disk, a
-  creator). Events inherit it, and windows only look at events with the same key (section 5.6).
+- `key` is an expression over the output's data fields that identifies *what* the output is
+  about (a container, a disk, a creator). Events inherit it, and windows only look at events with the same key (section 5.6).
+  Usually it just names a field (`key: container`), but it can be computed (`key: lower(container)`)
+  or fixed: `key: '"appdata"'` (the outer quotes are YAML's, the inner ones make it a string).
+  A fixed key is useful for outputs without data, e.g. a `cron` check that should only look at
+  one plan's backups (section 3.4).
   Without `key`, the output has no key (`null`).
 - How many outputs a source type has, and what they are called internally, is defined per type.
   You name them.
@@ -233,7 +243,8 @@ sources:
 ### 3.4 Source type `cron`
 
 Outputs that fire on a schedule: daily reports, regular checks ("has anything happened since
-yesterday?"). No source settings, no key, no data. **Every output has its own schedule:**
+yesterday?"). No source settings and no data; a `key` can be set as a fixed text (section 3).
+**Every output has its own schedule:**
 
 | Output setting | Required | Meaning |
 |---|---|---|
@@ -253,7 +264,6 @@ yesterday?"). No source settings, no key, no data. **Every output has its own sc
 - **Time:** the scheduled time (03:15:00), not the moment the run was processed.
 - Reloading a plugin keeps an output's next run as long as its schedule stays the same.
   `GET /api/plugins` shows the next run of every cron output.
-- `${…}` isn't allowed in `emits`, so schedules are written into the plugin file itself.
 
 ```yaml
 sources:
@@ -261,13 +271,19 @@ sources:
     type: cron
     emits:
       morning: { cron: "0 8 * * *" }
-      weekly:  { cron: "0 9 * * 1" }
+      # With the key of the backups it checks (backup_done is keyed by plan)
+      appdata: { cron: "0 9 * * *", key: '"appdata"' }
 
 events:
-  # A morning summary of the night's backups
+  # A morning summary of the night's backups (no key: counts every plan)
   backup_report: |
     info on clock.morning
     message "{{ count(-24h, backup_done) }} backups in the last 24 h"
+
+  # Only the appdata plan's backups count here
+  appdata_missing: |
+    warning on clock.appdata if !within(-26h, backup_done)
+    message "No {{ key }} backup in 26 h"
 ```
 
 ---
@@ -657,7 +673,7 @@ info:
 Every error names the file, line and column.
 
 - YAML syntax, unknown keys, missing required keys, invalid names, reserved names
-- unknown source type, invalid source settings, unknown `${VARIABLE}`, `${…}` outside source settings
+- unknown source type, invalid source settings, unknown `${VARIABLE}`, `${…}` outside `sources`
 - references to unknown sources, outputs, events or fields; field access on undeclared fields
 - expression syntax and type errors (e.g. `"a" > 3`, `within` without a duration, `within`/`count`
   with anything other than an event name)

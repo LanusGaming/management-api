@@ -58,7 +58,19 @@ public sealed class PluginEngine(
             }
         }
 
-        var key = output.KeyField is { } keyField ? Records.KeyText(fields[keyField]) : null;
+        string? key = null;
+        if (output.Key is { } keyExpression)
+        {
+            try
+            {
+                key = Records.KeyText(Evaluator.Evaluate(keyExpression, new Context(this, at, null, fields)));
+            }
+            catch (EvaluationException e)
+            {
+                error = $"key: {e.Message} ({e.Position})";
+                return null;
+            }
+        }
         return new Firing(output.FullName, key, at, fields);
     }
 

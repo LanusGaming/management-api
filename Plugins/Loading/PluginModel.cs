@@ -44,8 +44,8 @@ public sealed class OutputDefinition
     public required string Name { get; init; }
     public string FullName => $"{Source}.{Name}";
 
-    // The data field whose value becomes the key; null = no key
-    public string? KeyField { get; init; }
+    // Expression over the data fields whose value becomes the key; null = no key
+    public Expr? Key { get; init; }
 
     // Type-specific output settings (e.g. a cron output's schedule)
     public IReadOnlyDictionary<string, SettingValue> Settings { get; init; } = new Dictionary<string, SettingValue>();

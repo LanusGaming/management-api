@@ -97,7 +97,7 @@ public class CronCompilerTests
                 type: cron
                 emits:
                   morning: { cron: "0 8 * * *" }
-                  weekly:  { cron: "0 9 * * 1" }
+                  appdata: { cron: "0 9 * * *", key: '"appdata"' }
               backrest:
                 type: webhook
                 token: secret
@@ -112,6 +112,9 @@ public class CronCompilerTests
               backup_report: |
                 info on clock.morning
                 message "{{ count(-24h, backup_done) }} backups in the last 24 h"
+              appdata_missing: |
+                warning on clock.appdata if !within(-26h, backup_done)
+                message "No {{ key }} backup in 26 h"
             """));
     }
 

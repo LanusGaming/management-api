@@ -179,7 +179,7 @@ public static partial class PluginCompiler
             return true;
         }
 
-        // ${…} is only allowed in source settings (spec 2)
+        // ${…} is only allowed in sources, not in their type (spec 2)
         private void CheckVariablePlacement(YamlMappingNode root)
         {
             foreach (var (keyNode, valueNode) in root.Children)
@@ -191,7 +191,7 @@ public static partial class PluginCompiler
                         if (sourceNode is not YamlMappingNode settings)
                             continue;
                         foreach (var (settingKey, settingValue) in settings.Children)
-                            if (YamlSource.Key(settingKey) is "type" or "emits")
+                            if (YamlSource.Key(settingKey) == "type")
                                 NoVariables(settingValue);
                     }
                 }
@@ -205,7 +205,7 @@ public static partial class PluginCompiler
             switch (node)
             {
                 case YamlScalarNode scalar when EnvFile.ContainsVariable(scalar.Value ?? ""):
-                    source.Error(node, "${…} can only be used in source settings, so secrets can't end up in events or notifications");
+                    source.Error(node, "${…} can only be used in sources, so secrets can't end up in events or notifications");
                     break;
                 case YamlMappingNode mapping:
                     foreach (var (key, value) in mapping.Children)
@@ -344,7 +344,6 @@ public static partial class PluginCompiler
                 if (source.Mapping(outputValue, $"output '{outputName}'") is not { } outputSettings)
                     continue;
 
-                string? keyField = null;
                 YamlNode? keyNode = null;
                 var settings = new Dictionary<string, SettingValue>(StringComparer.Ordinal);
                 var data = new List<(string, Expr)>();
@@ -355,7 +354,6 @@ public static partial class PluginCompiler
                     switch (YamlSource.Key(settingNode))
                     {
                         case "key":
-                            keyField = source.Scalar(settingValue, "key")?.Value;
                             keyNode = settingValue;
                             break;
                         case "data":
@@ -376,7 +374,7 @@ public static partial class PluginCompiler
                                     source.Error(fieldNode, $"'{fieldName}' is set automatically and can't be a field name here");
                                     continue;
                                 }
-                                if (ParseExpression(expressionNode, $"field '{fieldName}'") is not { } expression)
+                                if (ParseExpression(expressionNode, $"field '{fieldName}'", substitute: true) is not { } expression)
                                     continue;
 
                                 var scope = new Scope(this, windows: false);
@@ -411,8 +409,22 @@ public static partial class PluginCompiler
                         ? $"output '{outputName}' needs a schedule, e.g. cron: \"0 8 * * *\" (every day at 08:00)"
                         : $"output '{outputName}' needs '{setting}'");
 
-                if (keyField is not null && !fields.ContainsKey(keyField))
-                    source.Error(keyNode!, $"key must name one of the output's data fields ({(fields.Count == 0 ? "it has none" : string.Join(", ", fields.Keys))})");
+                // The key: an expression over the data fields, e.g. a field name or a fixed '"text"' (spec 3)
+                Expr? key = null;
+                if (keyNode is not null && ParseExpression(keyNode, "key", substitute: true) is { } keyExpression)
+                {
+                    var dataFields = fields.Keys.ToList();
+                    var keyScope = new Scope(this, windows: false)
+                    {
+                        Explainer = name =>
+                            $"unknown name '{name}'{Checker.Suggest(name, dataFields)}: the key is an expression over the output's data fields "
+                            + $"({(dataFields.Count == 0 ? "it has none" : string.Join(", ", dataFields))}); for a fixed key write key: '\"{name}\"'",
+                    };
+                    foreach (var (fieldName, fieldType) in fields)
+                        keyScope.Names[fieldName] = fieldType;
+                    Check(keyExpression, keyScope, condition: false);
+                    key = keyExpression;
+                }
 
                 fields["key"] = StaticType.String;
                 fields["time"] = StaticType.Time;
@@ -420,7 +432,7 @@ public static partial class PluginCompiler
                 {
                     Source = sourceName,
                     Name = outputName,
-                    KeyField = keyField,
+                    Key = key,
                     Settings = settings,
                     Data = data,
                     Type = StaticType.Record(fields),
@@ -637,14 +649,19 @@ public static partial class PluginCompiler
             return new EndClause(triggers, condition, message, source.Position(node));
         }
 
-        private Expr? ParseExpression(YamlNode node, string what)
+        // substitute: ${…} from the .env is pasted in before parsing (only in sources, spec 2). Positions
+        // after a substituted variable are then shifted by the difference in length.
+        private Expr? ParseExpression(YamlNode node, string what, bool substitute = false)
         {
             if (source.Scalar(node, what) is not { } scalar)
                 return null;
+            var text = scalar.Value ?? "";
+            if (substitute)
+                text = EnvFile.Substitute(text, variables, message => source.Error(node, message));
             try
             {
                 var (origin, continuation) = source.Origin(scalar);
-                return Parser.ParseExpression(scalar.Value ?? "", origin, continuation);
+                return Parser.ParseExpression(text, origin, continuation);
             }
             catch (LanguageException e)
             {
