@@ -78,6 +78,12 @@ public static class ValueJson
                 writer.WriteString(TimeMarker, value.AsTime.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
                 writer.WriteEndObject();
                 break;
+            case ValueKind.List:
+                writer.WriteStartArray();
+                foreach (var item in value.AsList)
+                    Write(writer, item);
+                writer.WriteEndArray();
+                break;
             default:
                 WriteFields(writer, value.AsRecord);
                 break;
@@ -86,6 +92,8 @@ public static class ValueJson
 
     public static Value Read(JsonElement element)
     {
+        if (element.ValueKind == JsonValueKind.Array)
+            return Value.List(element.EnumerateArray().Select(Read).ToList());
         if (element.ValueKind != JsonValueKind.Object)
             return Value.FromJson(element);
 

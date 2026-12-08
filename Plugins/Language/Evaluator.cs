@@ -23,6 +23,7 @@ public static class Evaluator
         LiteralExpr literal => literal.Value,
         IdentifierExpr identifier => context.Identifier(identifier.Name),
         MemberExpr member => Evaluate(member.Target, context).Field(member.Member),
+        IndexExpr index => Index(Evaluate(index.Target, context), Evaluate(index.Index, context)),
         UnaryExpr unary => Unary(unary, context),
         BinaryExpr binary => Binary(binary, context),
         CallExpr call => Call(call, context),
@@ -31,6 +32,18 @@ public static class Evaluator
 
     // A condition holds only if it evaluates to true; null and false don't
     public static bool IsTrue(Expr condition, IEvaluationContext context) => Evaluate(condition, context).IsTrue;
+
+    // list[i]: counts from 0; negative counts from the end (-1 = last); out of range gives null
+    private static Value Index(Value target, Value index)
+    {
+        if (target.Kind != ValueKind.List || index.Kind != ValueKind.Number)
+            return Value.Null;
+        var items = target.AsList;
+        var i = (int)Math.Truncate(index.AsNumber);
+        if (i < 0)
+            i += items.Count;
+        return i >= 0 && i < items.Count ? items[i] : Value.Null;
+    }
 
     private static Value Unary(UnaryExpr unary, IEvaluationContext context)
     {

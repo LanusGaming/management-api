@@ -19,6 +19,8 @@ public class ParserTests
     [InlineData("docker.event.action == \"die\"", "(== docker.event.action \"die\")")]
     [InlineData("true && null != false", "(&& true (!= null false))")]
     [InlineData("now()", "now()")]
+    [InlineData("request.body.episodes[0].title", "request.body.episodes[0].title")]
+    [InlineData("a[length(a) - 1]", "a[(- length(a) 1)]")]
     public void Respects_precedence_and_structure(string expression, string structure)
     {
         Assert.Equal(structure, Parse(expression));
@@ -32,6 +34,7 @@ public class ParserTests
     [InlineData("a = b", "use '==' to compare")]
     [InlineData("a == b = c", "use '==' to compare")]
     [InlineData("(a", "expected ')'")]
+    [InlineData("a[0", "expected ']'")]
     [InlineData("a.", "a field name after the '.'")]
     public void Explains_syntax_errors(string expression, string message)
     {

@@ -13,7 +13,9 @@ public sealed record SourceTypeInfo(
     bool SingleOutput,
     IReadOnlyDictionary<string, SettingKind> Settings,
     // Only for the API's built-in plugin
-    bool Internal = false);
+    bool Internal = false,
+    // Settings that must be given (and not be empty)
+    IReadOnlyList<string>? Required = null);
 
 public static class SourceTypes
 {
@@ -25,6 +27,11 @@ public static class SourceTypes
             ["exclude"] = SettingKind.List,
         }),
         ["plugin"] = new("plugin", null, ["loaded"], false, new Dictionary<string, SettingKind>()),
+        // Each output is an endpoint: POST /api/hooks/<plugin>/<source>/<output>
+        ["webhook"] = new("webhook", "request", null, false, new Dictionary<string, SettingKind>
+        {
+            ["token"] = SettingKind.Text,
+        }, Required: ["token"]),
         // The API's own events (Plugins/Hosting/SystemPlugin.cs)
         ["system"] = new("system", "event", ["load_failed", "loaded", "runtime_error"], false,
             new Dictionary<string, SettingKind>(), Internal: true),

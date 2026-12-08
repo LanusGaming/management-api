@@ -7,12 +7,20 @@ using Management.Api.Plugins.Sources;
 using Management.Api.Plugins.Storage;
 using Management.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+// No controller takes form data. Without these factories MVC never reads a form body by itself, so webhook
+// sources get the body unread (and too large bodies get a proper 413)
+builder.Services.AddControllers(options =>
+{
+    options.ValueProviderFactories.RemoveType<FormValueProviderFactory>();
+    options.ValueProviderFactories.RemoveType<FormFileValueProviderFactory>();
+    options.ValueProviderFactories.RemoveType<JQueryFormValueProviderFactory>();
+});
 
 builder.Services.AddDbContext<AppDbContext>(options =>
    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));

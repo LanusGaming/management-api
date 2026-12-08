@@ -198,6 +198,26 @@ public sealed class PluginHost(
         }
     }
 
+    // The loaded definition of a plugin (the last version that loaded), or null
+    public PluginDefinition? Definition(string plugin)
+    {
+        lock (_plugins)
+            return _plugins.GetValueOrDefault(plugin)?.Definition;
+    }
+
+    // A webhook request for a plugin's output: queued on the plugin's queue. False if there is no such
+    // plugin, source or output.
+    public bool Deliver(string plugin, string sourceName, string outputName, Value raw, DateTimeOffset at)
+    {
+        PluginRuntime? runtime;
+        lock (_plugins)
+            runtime = _plugins.GetValueOrDefault(plugin);
+        if (runtime?.Definition?.Sources.GetValueOrDefault(sourceName) is not { } source || !source.Outputs.ContainsKey(outputName))
+            return false;
+        runtime.Enqueue(() => runtime.Engine?.OutputAsync(sourceName, outputName, raw, at) ?? Task.CompletedTask);
+        return true;
+    }
+
     // Ends an open state by hand (POST /api/states/{id}/end): on the plugin's queue, recorded as
     // "manual", without a push. Null if there is no such open state.
     public async Task<State?> EndStateAsync(long id)

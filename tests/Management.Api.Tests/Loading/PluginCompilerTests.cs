@@ -117,7 +117,6 @@ public class PluginCompilerTests
         { "events:\n  a:\n    on: docker.event\n    if: !within(1m, a)", "a value starting with !" },
         { "events:\n  a: on docker.event -> x: 1", "a colon followed by a space, has to be written with | or in quotes" },
         { "events:\n  docker: on docker.event", "already the name of a source" },
-        { "events:\n  count: on docker.event", "is the name of a function" },
         { "events:\n  end: on docker.event", "is a reserved word" },
         { "events:\n  a: on docker.event -> time = 1", "'time' is set automatically" },
         { "events:\n  a:\n    severity: warning", "has no 'on'" },
@@ -143,7 +142,7 @@ public class PluginCompilerTests
 
     public static TheoryData<string, string> SourceMistakes => new()
     {
-        { "sources:\n  x:\n    type: nope\n    emits: {}\nevents: {}", "unknown source type 'nope' (available: docker, plugin)" },
+        { "sources:\n  x:\n    type: nope\n    emits: {}\nevents: {}", "unknown source type 'nope' (available: docker, plugin, webhook)" },
         { "sources:\n  x:\n    type: docker\nevents: {}", "has no 'emits'" },
         { "sources:\n  x:\n    emits: {}\nevents: {}", "has no 'type'" },
         { "sources:\n  x:\n    type: docker\n    emits:\n      a: {}\n      b: {}\nevents: {}", "exactly one output" },
@@ -156,6 +155,8 @@ public class PluginCompilerTests
         { "sources:\n  x:\n    type: docker\n    emits:\n      e:\n        data:\n          key: event.x\nevents: {}", "'key' is set automatically" },
         { "sources:\n  Bad:\n    type: docker\n    emits:\n      e: {}\nevents: {}", "isn't a valid source name" },
         { "events: {}", "'sources' is missing" },
+        { "sources:\n  sonarr:\n    type: webhook\n    emits:\n      request: {}\nevents: {}", "a webhook source needs a token, e.g. token: ${SONARR_TOKEN}" },
+        { "sources:\n  s:\n    type: system\n    emits: {}\nevents: {}", "unknown source type 'system'" },
     };
 
     [Theory]
@@ -280,6 +281,20 @@ public class PluginCompilerTests
         Assert.Equal(["backup_done", "plugin.loaded"], missing.Triggers.Select(t => t.ToString()));
         Assert.Equal(TimeSpan.FromHours(26), missing.Delay);
         Assert.Equal(TimeSpan.FromHours(26), plugin.Event("backup_done")!.LongestWindow);
+    }
+
+    [Fact]
+    public void Names_can_be_function_names()
+    {
+        var plugin = Ok(WithEvents("""
+            events:
+              count: on docker.event -> first = 1, last = docker.event.action
+              length: |
+                info on count if count.first == 1 && within(-1m, count) -> *
+                message "{{ last }} {{ length(last) }}"
+            """));
+
+        Assert.Equal(["count", "length"], plugin.Events.Select(e => e.Name));
     }
 
     [Fact]

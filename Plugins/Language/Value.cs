@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Management.Api.Plugins.Language;
 
-public enum ValueKind { Null, Bool, Number, String, Duration, Time, Record }
+public enum ValueKind { Null, Bool, Number, String, Duration, Time, Record, List }
 
 // A runtime value of the plugin language. Records hold named fields: raw source input (e.g. a Docker
 // event message), the declared data of a source output, or an event occurrence.
@@ -28,6 +28,7 @@ public sealed class Value : IEquatable<Value>
     public static Value Duration(TimeSpan value) => new(ValueKind.Duration, value);
     public static Value Time(DateTimeOffset value) => new(ValueKind.Time, value);
     public static Value Record(IReadOnlyDictionary<string, Value> fields) => new(ValueKind.Record, fields);
+    public static Value List(IReadOnlyList<Value> items) => new(ValueKind.List, items);
 
     public bool IsNull => Kind == ValueKind.Null;
 
@@ -40,14 +41,16 @@ public sealed class Value : IEquatable<Value>
     public TimeSpan AsDuration => (TimeSpan)_raw!;
     public DateTimeOffset AsTime => (DateTimeOffset)_raw!;
     public IReadOnlyDictionary<string, Value> AsRecord => (IReadOnlyDictionary<string, Value>)_raw!;
+    public IReadOnlyList<Value> AsList => (IReadOnlyList<Value>)_raw!;
 
     // Field of a record; null for missing fields and for anything that isn't a record
     public Value Field(string name) =>
         Kind == ValueKind.Record && AsRecord.TryGetValue(name, out var value) ? value : Null;
 
-    // JSON objects become records; arrays aren't supported by the language yet and become null
+    // JSON objects become records, arrays lists
     public static Value FromJson(JsonElement element) => element.ValueKind switch
     {
+        JsonValueKind.Array => List(element.EnumerateArray().Select(FromJson).ToList()),
         JsonValueKind.Object => Record(element.EnumerateObject()
             .GroupBy(p => p.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => FromJson(g.Last().Value), StringComparer.Ordinal)),
@@ -67,6 +70,7 @@ public sealed class Value : IEquatable<Value>
         {
             ValueKind.Null => true,
             ValueKind.Record => RecordEquals(AsRecord, other.AsRecord),
+            ValueKind.List => AsList.Count == other.AsList.Count && AsList.Zip(other.AsList).All(p => p.First.Equals(p.Second)),
             _ => Equals(_raw, other._raw)
         };
     }
@@ -77,15 +81,19 @@ public sealed class Value : IEquatable<Value>
 
     public override bool Equals(object? obj) => obj is Value other && Equals(other);
 
-    public override int GetHashCode() => Kind == ValueKind.Record
-        ? HashCode.Combine(Kind, AsRecord.Count)
-        : HashCode.Combine(Kind, _raw);
+    public override int GetHashCode() => Kind switch
+    {
+        ValueKind.Record => HashCode.Combine(Kind, AsRecord.Count),
+        ValueKind.List => HashCode.Combine(Kind, AsList.Count),
+        _ => HashCode.Combine(Kind, _raw)
+    };
 
     public override string ToString() => Kind switch
     {
         ValueKind.Null => "null",
         ValueKind.String => $"\"{AsString}\"",
         ValueKind.Record => "{" + string.Join(", ", AsRecord.Select(p => $"{p.Key}: {p.Value}")) + "}",
+        ValueKind.List => "[" + string.Join(", ", AsList.Select(v => v.ToString())) + "]",
         _ => ValueFormatter.Format(this, TimeZoneInfo.Utc, DateTimeOffset.MinValue)
     };
 }

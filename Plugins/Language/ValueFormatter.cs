@@ -14,6 +14,7 @@ public static class ValueFormatter
         ValueKind.String => value.AsString,
         ValueKind.Duration => FormatDuration(value.AsDuration),
         ValueKind.Time => FormatTime(value.AsTime, zone, now),
+        ValueKind.List => string.Join(", ", value.AsList.Select(item => Format(item, zone, now))),
         _ => ""
     };
 

@@ -19,6 +19,7 @@ public class ValueJsonTests
             ["text"] = Value.String("health_status: \"unhealthy\""),
             ["duration"] = Value.Duration(TimeSpan.FromMinutes(-90)),
             ["time"] = Value.Time(At),
+            ["list"] = Value.List([Value.Number(1), Value.String("a"), Value.Duration(TimeSpan.FromSeconds(5)), Value.Null]),
             ["record"] = Value.Record(new Dictionary<string, Value>
             {
                 ["inner"] = Value.Number(1),

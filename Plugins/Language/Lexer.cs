@@ -6,7 +6,7 @@ namespace Management.Api.Plugins.Language;
 public enum TokenKind
 {
     Identifier, Number, String, Duration,
-    Dot, Comma, LeftParen, RightParen,
+    Dot, Comma, LeftParen, RightParen, LeftBracket, RightBracket,
     Bang, Minus, Plus, Star, Slash, Percent,
     Less, LessEqual, Greater, GreaterEqual, EqualEqual, BangEqual,
     AndAnd, OrOr, Equal, Arrow,
@@ -106,6 +106,8 @@ public static class Lexer
                 ',' => TokenKind.Comma,
                 '(' => TokenKind.LeftParen,
                 ')' => TokenKind.RightParen,
+                '[' => TokenKind.LeftBracket,
+                ']' => TokenKind.RightBracket,
                 '!' => TokenKind.Bang,
                 '-' => TokenKind.Minus,
                 '+' => TokenKind.Plus,

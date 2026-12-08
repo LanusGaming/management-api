@@ -11,6 +11,7 @@ public class CheckerTests
         scope.Names["exit_code"] = StaticType.Number;
         scope.Names["die"] = RecordType(("exit_code", StaticType.Number), ("container", StaticType.String));
         scope.Names["event"] = StaticType.Any;
+        scope.Names["items"] = StaticType.List;
         scope.Events["kill"] = RecordType();
         scope.Events["die"] = RecordType(("exit_code", StaticType.Number));
         scope.Events["start"] = RecordType();
@@ -31,6 +32,7 @@ public class CheckerTests
     [InlineData("count(-10m, die) >= 3")]
     [InlineData("exit_code == null || exit_code > 0")]
     [InlineData("now() - 1h < now()")]
+    [InlineData("event.list[0].title == \"x\" && length(items) > 0 && join(items, \", \") != \"\"")]
     [InlineData("choose(die.exit_code == 137, \"killed\", \"failed\") == \"killed\"")]
     public void Accepts_valid_expressions(string expression)
     {
@@ -57,8 +59,13 @@ public class CheckerTests
     [InlineData("before(\"a\") == \"a\"", "before() takes 2 arguments, not 1")]
     [InlineData("nope(1)", "unknown function 'nope'")]
     [InlineData("matches(event.x, \"(\")", "invalid regular expression")]
-    [InlineData("within == 1", "'within' is a function")]
+    [InlineData("within == 1", "if you meant the function, call it with parentheses: within(…)")]
     [InlineData("choose(1, 2, 3) == 2", "the first argument of choose() must be true or false")]
+    [InlineData("items[\"a\"] == 1", "a list index must be a number")]
+    [InlineData("die[0] == 1", "read its fields with '.'")]
+    [InlineData("exit_code[0] == 1", "can't be indexed")]
+    [InlineData("items < 1", "can't compare a list")]
+    [InlineData("join(1, \",\") == \"\"", "argument 1 of join() must be a list")]
     public void Reports_mistakes(string expression, string message)
     {
         Assert.Contains(message, Error(expression));

@@ -175,11 +175,7 @@ public static partial class PluginCompiler
                 source.Error(node, $"'{name}' is a reserved word and can't be a {what} name");
                 return false;
             }
-            if (Functions.Exists(name))
-            {
-                source.Error(node, $"'{name}' is the name of a function and can't be a {what} name");
-                return false;
-            }
+            // Function names are fine: calls need parentheses, and names in scope come first
             return true;
         }
 
@@ -274,6 +270,19 @@ public static partial class PluginCompiler
                     if (ReadSetting(settingValue, setting, kind) is { } value)
                         values[setting] = value;
                 }
+
+                var missingSetting = false;
+                foreach (var required in type.Required ?? [])
+                {
+                    if (values.TryGetValue(required, out var given) && !string.IsNullOrEmpty(given.Text))
+                        continue;
+                    source.Error(nameNode, required == "token"
+                        ? $"a {type.Name} source needs a token, e.g. token: ${{{name.ToUpperInvariant()}_TOKEN}} with the value in the plugin's .env"
+                        : $"a {type.Name} source needs '{required}'");
+                    missingSetting = true;
+                }
+                if (missingSetting)
+                    continue;
 
                 if (emitsNode is null)
                 {

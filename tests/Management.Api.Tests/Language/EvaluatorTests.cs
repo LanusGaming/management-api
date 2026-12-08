@@ -96,6 +96,23 @@ public class EvaluatorTests
     }
 
     [Fact]
+    public void Reads_lists()
+    {
+        var context = new TestContext();
+        context.Names["body"] = Value.FromJson(JsonDocument.Parse(
+            """{"episodes":[{"title":"Pilot"},{"title":"Two"}],"tags":["a","b",null,3]}""").RootElement);
+
+        Assert.Equal(Value.String("Pilot"), context.Eval("body.episodes[0].title"));
+        Assert.Equal(Value.String("Two"), context.Eval("body.episodes[-1].title"));
+        Assert.Equal(Value.Null, context.Eval("body.episodes[5].title"));
+        Assert.Equal(Value.Null, context.Eval("body.title[0]"));
+        Assert.Equal(Value.Number(2), context.Eval("length(body.episodes)"));
+        Assert.Equal(Value.Number(5), context.Eval("length(\"Pilot\")"));
+        Assert.Equal(Value.String("a, b, , 3"), context.Eval("join(body.tags, \", \")"));
+        Assert.Equal(Value.True, context.Eval("body.tags[0] == \"a\""));
+    }
+
+    [Fact]
     public void Reads_fields_of_records()
     {
         var context = new TestContext();

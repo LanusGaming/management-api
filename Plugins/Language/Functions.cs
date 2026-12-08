@@ -38,6 +38,16 @@ public static class Functions
         ["string"] = new(1, 1, [TypeKind.Any], false, _ => StaticType.String, a => Value.String(ToText(a[0]))),
         ["choose"] = new(3, 3, [TypeKind.Any], false, a => CommonType([a[1], a[2]]),
             _ => throw new InvalidOperationException("choose() is evaluated by the evaluator")),
+        ["length"] = new(1, 1, [TypeKind.Any], true, _ => StaticType.Number, a => a[0].Kind switch
+        {
+            ValueKind.List => Value.Number(a[0].AsList.Count),
+            ValueKind.String => Value.Number(a[0].AsString.Length),
+            _ => Value.Null
+        }),
+        ["join"] = new(2, 2, [TypeKind.List, TypeKind.String], true, _ => StaticType.String, a =>
+            a[0].Kind == ValueKind.List && a[1].Kind == ValueKind.String
+                ? Value.String(string.Join(a[1].AsString, a[0].AsList.Select(item => item.IsNull ? "" : ToText(item))))
+                : Value.Null),
         ["coalesce"] = new(1, int.MaxValue, [TypeKind.Any], false, CommonType, a => a.FirstOrDefault(v => !v.IsNull) ?? Value.Null),
         ["before"] = new(2, 2, [TypeKind.String, TypeKind.String], true, _ => StaticType.String, a => Text(a, (s, sep) =>
         {

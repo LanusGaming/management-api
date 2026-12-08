@@ -174,6 +174,38 @@ public sealed class PluginHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Webhooks_are_delivered_to_their_output()
+    {
+        var h = NewHost();
+        h.Write("hooks.yaml", """
+            sources:
+              backup:
+                type: webhook
+                token: secret
+                emits:
+                  done:
+                    data:
+                      result: request.body.result
+            events:
+              backup_done: |
+                info on backup.done -> *
+                message "backup {{ result }}"
+            """);
+        await h.StartAsync();
+
+        var raw = Management.Api.Plugins.Language.Value.Record(new Dictionary<string, Management.Api.Plugins.Language.Value>
+        {
+            ["body"] = Management.Api.Plugins.Language.Value.FromJson(System.Text.Json.JsonDocument.Parse("""{"result":"ok"}""").RootElement),
+        });
+        Assert.True(h.Host.Deliver("hooks", "backup", "done", raw, h.Time.Now));
+        Assert.False(h.Host.Deliver("hooks", "backup", "nope", raw, h.Time.Now));
+        Assert.False(h.Host.Deliver("missing", "backup", "done", raw, h.Time.Now));
+        await h.Host.WhenIdleAsync();
+
+        Assert.Equal("backup ok", Assert.Single(h.Stored("hooks", "backup_done")).Message);
+    }
+
+    [Fact]
     public void Include_and_exclude_support_wildcards()
     {
         var source = new SourceDefinition

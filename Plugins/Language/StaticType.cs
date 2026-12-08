@@ -1,6 +1,6 @@
 namespace Management.Api.Plugins.Language;
 
-public enum TypeKind { Any, Null, Bool, Number, String, Duration, Time, Record }
+public enum TypeKind { Any, Null, Bool, Number, String, Duration, Time, Record, List }
 
 // The type of an expression as far as it is known when a plugin loads. Raw source input (e.g. Docker's
 // JSON) is `Any`: its structure isn't declared, so nothing about it can be checked. Declared data
@@ -28,6 +28,9 @@ public sealed class StaticType
 
     public static StaticType Record(IReadOnlyDictionary<string, StaticType> fields) => new(TypeKind.Record, fields);
 
+    // Lists: the type of their items isn't tracked (they come from raw input)
+    public static readonly StaticType List = new(TypeKind.List);
+
     // Known types can be checked against each other; Any and Null fit everywhere
     public bool IsKnown => Kind is not (TypeKind.Any or TypeKind.Null);
 
@@ -39,6 +42,7 @@ public sealed class StaticType
         ValueKind.String => String,
         ValueKind.Duration => Duration,
         ValueKind.Time => Time,
+        ValueKind.List => List,
         _ => Any
     };
 
@@ -50,6 +54,7 @@ public sealed class StaticType
         TypeKind.String => String,
         TypeKind.Duration => Duration,
         TypeKind.Time => Time,
+        TypeKind.List => List,
         _ => Any
     };
 
@@ -62,6 +67,7 @@ public sealed class StaticType
         TypeKind.String => "text",
         TypeKind.Duration => "a duration",
         TypeKind.Time => "a time",
+        TypeKind.List => "a list",
         _ => "an event"
     };
 

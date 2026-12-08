@@ -180,6 +180,55 @@ events:
 
 (`backup_done` here is an event defined on the Backrest source, so `within` can look for it.)
 
+### 3.3 Source type `webhook`
+
+Apps send HTTP requests to the API. **Every output is its own endpoint:**
+
+```
+POST /api/hooks/<plugin>/<source>/<output>      (GET and PUT work too)
+```
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `token` | yes | The secret a sender must present; put it in the plugin's `.env` and write `token: ${NAME}` |
+
+- **Token:** as `Authorization: Bearer <token>`, as the password of Basic auth (any user name, which
+  is what the *arr apps offer), or as `?token=<token>` in the URL. The URL form can end up in access
+  logs; prefer the others where the sender allows it. Wrong or missing: 401.
+- **Answer:** 202 as soon as the request is queued, before any rule runs. Unknown plugin, source or
+  output: 404. Bodies over 1 MiB: 413.
+- **How senders reach it:** containers over the Docker network `hooks`
+  (`http://management_api:8080/api/hooks/…`); senders outside Docker (e.g. Unraid itself) over the
+  dashboard's address on the LAN (`https://dashboard.patrick-dev.net/api/hooks/…`).
+- **Raw variable:** `request`:
+
+  | Field | Content |
+  |---|---|
+  | `request.body` | JSON parsed into fields and lists; form data (`x-www-form-urlencoded`) as fields; otherwise `null` |
+  | `request.text` | the body as text |
+  | `request.headers` | the headers, names in lowercase, e.g. `request.headers.title` |
+  | `request.query` | the URL parameters |
+  | `request.method`, `request.content_type` | as sent |
+
+  Credentials never reach plugins: `Authorization`, `Cookie` and the `token` URL parameter are left out.
+- **Time:** when the request was received.
+
+```yaml
+sources:
+  sonarr:
+    type: webhook
+    token: ${SONARR_TOKEN}
+    emits:
+      grab:                       # /api/hooks/arr/sonarr/grab
+        key: series
+        data:
+          series:  request.body.series.title
+          episode: request.body.episodes[0].title
+      health:                     # /api/hooks/arr/sonarr/health
+        data:
+          message: request.body.message
+```
+
 ---
 
 ## 4. Events
@@ -314,12 +363,13 @@ Used in `if`, in data, in `{{ }}` inside messages, and in source `data` mappings
 | string | `"text"`, escapes `\"` `\\` `\n` | |
 | duration | `30s`, `10m`, `26h`, `7d`, `2w`, `-30s` | units s, m, h, d, w; can be negative |
 | time | — | only from data (`x.time`) and `now()` |
+| list | — | only from data, e.g. a JSON array in a webhook body |
 
 ### 5.2 Operators (highest precedence first)
 
 | Operators | Meaning |
 |---|---|
-| `.` | field access: `docker.event.action`, `die.exit_code` |
+| `.` `[…]` | field access: `docker.event.action`, `die.exit_code`; list item: `x[0]` (first), `x[-1]` (last); out of range gives null |
 | `!` `-` (unary) | not, negate |
 | `*` `/` `%` | arithmetic |
 | `+` `-` | arithmetic; `+` also joins strings; time ± duration, time − time → duration |
@@ -373,6 +423,8 @@ If an event has several triggers, the ones that didn't fire are `null`.
 | `string(x)` | text form of any value (`"null"` for null) |
 | `choose(condition, a, b)` | `a` if the condition is true, otherwise `b`; only the chosen one is evaluated |
 | `coalesce(a, b, …)` | first argument that isn't null |
+| `length(x)` | number of items of a list, or characters of a text |
+| `join(list, sep)` | the items as text, separated by `sep` (null items as empty text) |
 | `before(s, sep)`, `after(s, sep)` | part before / after the first `sep`; `before` returns `s` and `after` returns null if `sep` doesn't occur |
 | `contains(s, part)`, `starts_with(s, p)`, `ends_with(s, p)` | bool |
 | `lower(s)`, `upper(s)`, `trim(s)` | string |

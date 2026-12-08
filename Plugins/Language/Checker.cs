@@ -73,6 +73,7 @@ public static class Checker
             LiteralExpr literal => StaticType.Of(literal.Value.Kind),
             IdentifierExpr identifier => VisitIdentifier(identifier),
             MemberExpr member => VisitMember(member),
+            IndexExpr index => VisitIndex(index),
             UnaryExpr unary => VisitUnary(unary),
             BinaryExpr binary => VisitBinary(binary),
             CallExpr call => VisitCall(call),
@@ -85,7 +86,8 @@ public static class Checker
                 return type;
 
             if (Functions.Exists(identifier.Name))
-                return Error($"'{identifier.Name}' is a function; call it with parentheses: {identifier.Name}(…)", identifier.Position);
+                return Error($"there is no '{identifier.Name}' here; if you meant the function, call it with parentheses: {identifier.Name}(…)",
+                    identifier.Position);
 
             return Error(scope.Explain(identifier.Name)
                 ?? $"unknown name '{identifier.Name}'{Suggest(identifier.Name, scope.KnownNames)}", identifier.Position);
@@ -113,6 +115,22 @@ public static class Checker
                 default:
                     return Error($"'{Describe(member.Target)}' is {target.Describe()}, which has no fields", member.Position);
             }
+        }
+
+        private StaticType VisitIndex(IndexExpr index)
+        {
+            var target = Visit(index.Target);
+            var position = Visit(index.Index);
+            if (position.IsKnown && position.Kind != TypeKind.Number)
+                Error($"a list index must be a number, but this is {position.Describe()}", index.Index.Position);
+
+            return target.Kind switch
+            {
+                TypeKind.Any or TypeKind.List => StaticType.Any,
+                TypeKind.Null => StaticType.Null,
+                TypeKind.Record => Error($"'{Describe(index.Target)}' is an event; read its fields with '.', not '[…]'", index.Position),
+                _ => Error($"'{Describe(index.Target)}' is {target.Describe()}, which can't be indexed with '[…]'", index.Position)
+            };
         }
 
         private StaticType VisitUnary(UnaryExpr unary)
@@ -321,6 +339,7 @@ public static class Checker
     {
         IdentifierExpr identifier => identifier.Name,
         MemberExpr member => $"{Describe(member.Target)}.{member.Member}",
+        IndexExpr index => $"{Describe(index.Target)}[…]",
         CallExpr call => $"{call.Function}(…)",
         _ => "this value"
     };

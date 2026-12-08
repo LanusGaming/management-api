@@ -11,6 +11,9 @@ public sealed record IdentifierExpr(string Name, TextPosition Position) : Expr(P
 // target.member; Position is the member name
 public sealed record MemberExpr(Expr Target, string Member, TextPosition Position) : Expr(Position);
 
+// target[index]; Position is the '['
+public sealed record IndexExpr(Expr Target, Expr Index, TextPosition Position) : Expr(Position);
+
 public sealed record UnaryExpr(TokenKind Operator, Expr Operand, TextPosition Position) : Expr(Position);
 
 public sealed record BinaryExpr(TokenKind Operator, Expr Left, Expr Right, TextPosition Position) : Expr(Position);

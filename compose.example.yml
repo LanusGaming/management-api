@@ -34,6 +34,7 @@ services:
       - default
       - ntfy   # notifications (http://ntfy)
       - smtp   # fallback emails (the postfix relay)
+      - hooks  # apps sending webhooks to plugins (http://management_api:8080/api/hooks/…)
     depends_on:
       - dashboard_database
       - auth_api
@@ -96,4 +97,7 @@ networks:
     external: true
   smtp:
     name: smtp
+    external: true
+  hooks:
+    name: hooks
     external: true

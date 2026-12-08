@@ -42,6 +42,7 @@ internal static class Helpers
         LiteralExpr literal => literal.Value.ToString(),
         IdentifierExpr identifier => identifier.Name,
         MemberExpr member => $"{Print(member.Target)}.{member.Member}",
+        IndexExpr index => $"{Print(index.Target)}[{Print(index.Index)}]",
         UnaryExpr unary => $"({Checker.Symbol(unary.Operator)} {Print(unary.Operand)})",
         BinaryExpr binary => $"({Checker.Symbol(binary.Operator)} {Print(binary.Left)} {Print(binary.Right)})",
         CallExpr call => $"{call.Function}({string.Join(", ", call.Arguments.Select(Print))})",

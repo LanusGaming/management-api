@@ -2,7 +2,7 @@ namespace Management.Api.Plugins.Language;
 
 // Recursive-descent parser for expressions and the parts of event definitions.
 //
-// Precedence, lowest first: ||  &&  == !=  < <= > >=  + -  * / %  unary ! -  .field / call
+// Precedence, lowest first: ||  &&  == !=  < <= > >=  + -  * / %  unary ! -  .field / [index] / call
 public sealed class Parser
 {
     public static readonly IReadOnlyList<string> Severities = ["debug", "info", "warning", "critical"];
@@ -253,9 +253,15 @@ public sealed class Parser
     private Expr Postfix()
     {
         var expr = Primary();
-        while (Current.Kind == TokenKind.Dot)
+        while (Current.Kind is TokenKind.Dot or TokenKind.LeftBracket)
         {
-            Next();
+            if (Next() is { Kind: TokenKind.LeftBracket } bracket)
+            {
+                var index = Expression();
+                Expect(TokenKind.RightBracket, "']'");
+                expr = new IndexExpr(expr, index, bracket.Position);
+                continue;
+            }
             var name = Expect(TokenKind.Identifier, "a field name after the '.'");
             expr = new MemberExpr(expr, name.Text, name.Position);
         }

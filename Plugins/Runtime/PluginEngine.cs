@@ -25,8 +25,19 @@ public sealed class PluginEngine(
     // A source produced an output: map its raw input to the declared data and run everything it triggers
     public async Task OutputAsync(string sourceName, string outputName, Value raw, DateTimeOffset at)
     {
+        if (Map(sourceName, outputName, raw, at, out var error) is { } firing)
+            await RunAsync([firing]);
+        else if (error is not null)
+            sink.RuntimeError(Plugin.Id, $"{sourceName}.{outputName}", error);
+    }
+
+    // The output's declared data for a raw input, as the firing that triggers events; null if the output
+    // doesn't exist (error null) or a data expression failed (error set)
+    public Firing? Map(string sourceName, string outputName, Value raw, DateTimeOffset at, out string? error)
+    {
+        error = null;
         if (!Plugin.Sources.TryGetValue(sourceName, out var source) || !source.Outputs.TryGetValue(outputName, out var output))
-            return;
+            return null;
 
         var rawVariable = SourceTypes.All[source.Type].RawVariable;
         var context = new Context(this, at, null, rawVariable is null
@@ -36,13 +47,19 @@ public sealed class PluginEngine(
         var fields = new Dictionary<string, Value>(StringComparer.Ordinal);
         foreach (var (name, expression) in output.Data)
         {
-            if (!TryEvaluate(output.FullName, () => Evaluator.Evaluate(expression, context), out var value))
-                return;
-            fields[name] = value;
+            try
+            {
+                fields[name] = Evaluator.Evaluate(expression, context);
+            }
+            catch (EvaluationException e)
+            {
+                error = $"{e.Message} ({e.Position})";
+                return null;
+            }
         }
 
         var key = output.KeyField is { } keyField ? Records.KeyText(fields[keyField]) : null;
-        await RunAsync([new Firing(output.FullName, key, at, fields)]);
+        return new Firing(output.FullName, key, at, fields);
     }
 
     // Decides the checks whose windows have passed, including ones that become due on the way (a late

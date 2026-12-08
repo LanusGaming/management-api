@@ -2,7 +2,11 @@ using Management.Api.Data;
 using Management.Api.DTOs;
 using Management.Api.Notifier;
 using Management.Api.Plugins.Hosting;
+using Management.Api.Plugins.Language;
 using Management.Api.Plugins.Loading;
+using Management.Api.Plugins.Runtime;
+using Management.Api.Plugins.Sources;
+using System.Text.Json;
 using Management.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -113,12 +117,46 @@ public class StatesController(AppDbContext db, PluginHost host) : ControllerBase
             : NotFound(new { message = $"There is no open state {id}" });
 }
 
-// GET /api/plugins: what is loaded and what's wrong; POST /api/plugins/reload
+// GET /api/plugins: what is loaded and what's wrong; POST /api/plugins/reload;
+// POST /api/plugins/<plugin>/test/<source>/<output>: dry run of one input
 [ApiController]
 [Route("api/plugins")]
 [Authorize]
-public class PluginsController(PluginHost host) : ControllerBase
+public class PluginsController(PluginHost host, IEventStore store, TimeProvider time) : ControllerBase
 {
+    // Send exactly what the source would receive: for webhook sources the request itself (body, headers,
+    // URL parameters), for other types the raw input as JSON. Nothing is stored or sent.
+    [HttpPost("{plugin}/test/{source}/{output}")]
+    [RequestSizeLimit(WebhookRequest.MaxBodyBytes)]
+    public async Task<IActionResult> Test([FromRoute] string plugin, [FromRoute] string source, [FromRoute] string output,
+        CancellationToken cancellationToken)
+    {
+        if (host.Definition(plugin) is not { } definition)
+            return NotFound(new { message = $"Plugin {plugin} isn't loaded" });
+        if (definition.Sources.GetValueOrDefault(source) is not { } sourceDefinition || !sourceDefinition.Outputs.ContainsKey(output))
+            return NotFound(new { message = $"Plugin {plugin} has no output {source}.{output}" });
+
+        Value raw;
+        if (sourceDefinition.Type == "webhook")
+            raw = await WebhookRequest.ReadAsync(Request, cancellationToken);
+        else if (SourceTypes.All[sourceDefinition.Type].RawVariable is null)
+            raw = Value.Null;
+        else
+        {
+            try
+            {
+                using var document = await JsonDocument.ParseAsync(Request.Body, cancellationToken: cancellationToken);
+                raw = Value.FromJson(document.RootElement);
+            }
+            catch (JsonException e)
+            {
+                return BadRequest(new { message = $"The body must be the raw input as JSON: {e.Message}" });
+            }
+        }
+
+        return Ok(await PluginTester.RunAsync(definition, store, time, host.Zone, source, output, raw));
+    }
+
     [HttpGet]
     public IActionResult Status() => Ok(Snapshot());
 
