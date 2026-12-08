@@ -111,6 +111,7 @@ sources:
   Without `key`, the output has no key (`null`).
 - How many outputs a source type has, and what they are called internally, is defined per type.
   You name them.
+- Some types have settings per output, next to `key` and `data` (e.g. a `cron` output's schedule).
 
 ### 3.1 Source type `docker`
 
@@ -227,6 +228,46 @@ sources:
       health:                     # /api/hooks/arr/sonarr/health
         data:
           message: request.body.message
+```
+
+### 3.4 Source type `cron`
+
+Outputs that fire on a schedule: daily reports, regular checks ("has anything happened since
+yesterday?"). No source settings, no key, no data. **Every output has its own schedule:**
+
+| Output setting | Required | Meaning |
+|---|---|---|
+| `cron` | yes | When the output fires, as a cron expression |
+
+- **Expressions:** the usual 5 fields `minute hour day-of-month month day-of-week` (`15 3 * * *`
+  = every day at 03:15, `0 8 * * 1` = Mondays at 08:00, `*/10 * * * *` = every 10 minutes), 6
+  fields with seconds first, or a macro: `@hourly`, `@daily` (= `@midnight`), `@weekly`,
+  `@monthly`, `@yearly`. `L`, `W` and `#` work as in Quartz (`0 9 L * *` = 09:00 on the last
+  day of each month). Quote expressions that start with `*` or `@`, as YAML requires.
+- **Time zone:** the API's (`TZ`), daylight saving included. A time that doesn't exist on the
+  night the clocks go forward fires once right after the jump (02:30 → 03:00); a time that
+  exists twice when they go back fires once.
+- **Missed runs are skipped:** nothing fires for runs that fell into a time the API wasn't
+  running, and a run is also dropped if it couldn't fire within a minute of its time. The next
+  run is always counted from now.
+- **Time:** the scheduled time (03:15:00), not the moment the run was processed.
+- Reloading a plugin keeps an output's next run as long as its schedule stays the same.
+  `GET /api/plugins` shows the next run of every cron output.
+- `${…}` isn't allowed in `emits`, so schedules are written into the plugin file itself.
+
+```yaml
+sources:
+  clock:
+    type: cron
+    emits:
+      morning: { cron: "0 8 * * *" }
+      weekly:  { cron: "0 9 * * 1" }
+
+events:
+  # A morning summary of the night's backups
+  backup_report: |
+    info on clock.morning
+    message "{{ count(-24h, backup_done) }} backups in the last 24 h"
 ```
 
 ---
@@ -734,7 +775,7 @@ What this does:
 
 ## 9. Open points
 
-- **Source types** beyond `docker` (`webhook`, `log`, `file`, `folder`, `metrics`, `poll`,
+- **Source types** beyond `docker`, `plugin`, `webhook` and `cron` (`log`, `file`, `folder`, `metrics`, `poll`,
   `email`, …): specified one at a time when they're implemented.
 - **Conditions across plugins**: not supported; possible later.
 - **Several open states per event and key at the same time** (e.g. a "multiple" flag): left out

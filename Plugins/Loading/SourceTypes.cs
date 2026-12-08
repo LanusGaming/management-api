@@ -1,3 +1,5 @@
+using Management.Api.Plugins.Sources;
+
 namespace Management.Api.Plugins.Loading;
 
 public enum SettingKind { Text, List }
@@ -15,7 +17,11 @@ public sealed record SourceTypeInfo(
     // Only for the API's built-in plugin
     bool Internal = false,
     // Settings that must be given (and not be empty)
-    IReadOnlyList<string>? Required = null);
+    IReadOnlyList<string>? Required = null,
+    // Text settings of each output (next to key and data); all of them must be given
+    IReadOnlyList<string>? OutputSettings = null,
+    // Checks an output setting's value: (setting, value) → error or null
+    Func<string, string, string?>? CheckOutputSetting = null);
 
 public static class SourceTypes
 {
@@ -32,6 +38,14 @@ public static class SourceTypes
         {
             ["token"] = SettingKind.Text,
         }, Required: ["token"]),
+        // Each output fires on its own schedule (Plugins/Sources/CronSchedule.cs)
+        ["cron"] = new("cron", null, null, false, new Dictionary<string, SettingKind>(),
+            OutputSettings: ["cron"],
+            CheckOutputSetting: (_, value) =>
+            {
+                CronSchedule.Parse(value, out var error);
+                return error;
+            }),
         // The API's own events (Plugins/Hosting/SystemPlugin.cs)
         ["system"] = new("system", "event", ["load_failed", "loaded", "runtime_error"], false,
             new Dictionary<string, SettingKind>(), Internal: true),

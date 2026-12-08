@@ -142,7 +142,7 @@ public class PluginCompilerTests
 
     public static TheoryData<string, string> SourceMistakes => new()
     {
-        { "sources:\n  x:\n    type: nope\n    emits: {}\nevents: {}", "unknown source type 'nope' (available: docker, plugin, webhook)" },
+        { "sources:\n  x:\n    type: nope\n    emits: {}\nevents: {}", "unknown source type 'nope' (available: docker, plugin, webhook, cron)" },
         { "sources:\n  x:\n    type: docker\nevents: {}", "has no 'emits'" },
         { "sources:\n  x:\n    emits: {}\nevents: {}", "has no 'type'" },
         { "sources:\n  x:\n    type: docker\n    emits:\n      a: {}\n      b: {}\nevents: {}", "exactly one output" },

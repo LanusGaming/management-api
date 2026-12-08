@@ -98,7 +98,7 @@ Plugin events, states and notifications (see [Plugins](#plugins-and-notification
 | `GET /api/events/stream` | live: `{ Type: "occurred", Event, State }` and `{ Type: "ended", State }` (SSE, `access_token` accepted) |
 | `GET /api/states` | states overlapping the window; `open=true` for what's broken now; same filters and paging |
 | `POST /api/states/{id}/end` | ends an open state by hand (recorded as `manual`, no push) |
-| `GET /api/plugins` | loaded plugins, their errors, sources, the folder's errors, Docker connection |
+| `GET /api/plugins` | loaded plugins, their errors, sources, the next run of each cron output, the folder's errors, Docker connection |
 | `POST /api/plugins/reload` | reloads the plugin folder now (normally the file watcher does it) |
 | `POST /api/plugins/<plugin>/test/<source>/<output>` | dry run: send exactly what the source would receive (for webhook sources the request itself, otherwise the raw input as JSON); returns the mapped data, the events that would fire, pending checks and errors; nothing is stored or sent |
 | `POST /api/hooks/<plugin>/<source>/<output>` | webhook sources; no dashboard login, the source's token instead (Bearer, Basic password or `?token=`); 202 when queued |
@@ -115,7 +115,7 @@ YAML plugin files, specified in [docs/plugins.md](docs/plugins.md). In short:
 
 - **Sources** connect to something and emit outputs with declared data (so far `docker`: Docker's
   event stream plus the current state after every connect; `plugin`: `loaded`; `webhook`: one HTTP
-  endpoint per output).
+  endpoint per output; `cron`: each output on its own schedule).
 - **Events** fire `on` source outputs or other events, `if` a condition holds, with `within`,
   `count`, `first` and `last` over time windows. An event with `end` is a state; an event with a
   severity notifies.

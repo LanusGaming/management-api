@@ -16,7 +16,9 @@ public sealed record PluginStatus(
     string? Description,
     IReadOnlyList<PluginError> Errors,
     IReadOnlyList<string> Sources,
-    int Events);
+    int Events,
+    // Cron outputs ("source.output") with their next run; null = the schedule has no further run
+    IReadOnlyDictionary<string, DateTimeOffset?> NextRuns);
 
 // Runs the plugins (spec 1.2, 7.4): loads the folder and reloads changed plugins, feeds each plugin
 // through its own queue (sources, due checks, reloads), keeps the built-in plugin for the API's own
@@ -102,13 +104,30 @@ public sealed class PluginHost(
         await dockerTask;
     }
 
-    // Queues due checks for every plugin that has some
+    // A cron run that is this late (the API was busy or the clock jumped) is skipped, like runs missed
+    // while the API was down (spec 3.4)
+    public static readonly TimeSpan CronGrace = TimeSpan.FromMinutes(1);
+
+    // Queues due checks for every plugin that has some, and the cron outputs whose time has come
     public void Tick()
     {
         var now = time.GetUtcNow();
         foreach (var runtime in Runtimes())
+        {
             if (runtime.Engine is { } engine && store.DueChecks(engine.Plugin.Id, now).Count > 0)
                 runtime.EnqueueOnce("due", () => runtime.Engine!.RunDueChecksAsync());
+
+            foreach (var (run, scheduled) in runtime.DueCronRuns(now, Zone))
+            {
+                if (now - scheduled > CronGrace)
+                {
+                    _logger.LogWarning("Plugin {Plugin}: skipped {Source}.{Output} due at {Scheduled} (now {Now})",
+                        runtime.Id, run.Source, run.Output, scheduled, now);
+                    continue;
+                }
+                runtime.Enqueue(() => runtime.Engine?.OutputAsync(run.Source, run.Output, Value.Null, scheduled) ?? Task.CompletedTask);
+            }
+        }
     }
 
     // Reloads every plugin whose files (or the defaults file) changed, and drops removed ones
@@ -162,6 +181,7 @@ public sealed class PluginHost(
                 // Routing uses the definition right away; the engine is created in queue order, before
                 // anything routed from now on is processed
                 runtime.Definition = plugin;
+                runtime.SetCronRuns(plugin, time.GetUtcNow(), Zone);
                 runtime.Enqueue(async () =>
                 {
                     var engine = new PluginEngine(plugin, store, new Sink(this, runtime), time, Zone);
@@ -267,7 +287,8 @@ public sealed class PluginHost(
                 r.Engine?.Plugin.Description,
                 r.Errors,
                 r.Engine?.Plugin.Sources.Values.Select(s => $"{s.Name} ({s.Type})").ToList() ?? [],
-                r.Engine?.Plugin.Events.Count ?? 0)).ToList();
+                r.Engine?.Plugin.Events.Count ?? 0,
+                r.CronRunsSnapshot())).ToList();
         }
     }
 
@@ -414,6 +435,14 @@ public sealed class PluginHost(
         }
     }
 
+    private sealed class CronRun(string source, string output, CronSchedule schedule)
+    {
+        public string Source { get; } = source;
+        public string Output { get; } = output;
+        public CronSchedule Schedule { get; } = schedule;
+        public DateTimeOffset? Next { get; set; }
+    }
+
     // One plugin's queue: everything for a plugin runs here, one item at a time
     private sealed class PluginRuntime
     {
@@ -453,6 +482,46 @@ public sealed class PluginHost(
         public PluginDefinition? Definition { get; set; }
         public DateTimeOffset? LoadedAt { get; set; }
         public IReadOnlyList<PluginError> Errors { get; set; } = [];
+
+        // Cron outputs with their next run; kept across reloads while the schedule stays the same
+        private List<CronRun> _cronRuns = [];
+
+        public void SetCronRuns(PluginDefinition plugin, DateTimeOffset now, TimeZoneInfo zone)
+        {
+            lock (_pending)
+            {
+                var previous = _cronRuns.ToDictionary(r => (r.Source, r.Output, r.Schedule.Text));
+                _cronRuns = plugin.Sources.Values.Where(s => s.Type == "cron")
+                    .SelectMany(s => s.Outputs.Values)
+                    .Select(o => CronSchedule.Parse(o.Settings["cron"].Text!, out _) is { } schedule
+                        ? previous.GetValueOrDefault((o.Source, o.Name, schedule.Text))
+                          ?? new CronRun(o.Source, o.Name, schedule) { Next = schedule.Next(now, zone) }
+                        : null)
+                    .OfType<CronRun>()
+                    .ToList();
+            }
+        }
+
+        // Runs whose time has come, each with its scheduled time; their next run is counted from now, so
+        // runs that were missed in between are skipped
+        public List<(CronRun Run, DateTimeOffset Scheduled)> DueCronRuns(DateTimeOffset now, TimeZoneInfo zone)
+        {
+            var due = new List<(CronRun, DateTimeOffset)>();
+            lock (_pending)
+                foreach (var run in _cronRuns)
+                    if (run.Next is { } next && next <= now)
+                    {
+                        due.Add((run, next));
+                        run.Next = run.Schedule.Next(now, zone);
+                    }
+            return due;
+        }
+
+        public Dictionary<string, DateTimeOffset?> CronRunsSnapshot()
+        {
+            lock (_pending)
+                return _cronRuns.ToDictionary(r => $"{r.Source}.{r.Output}", r => r.Next);
+        }
 
         public void Enqueue(Func<Task> work) => _queue.Writer.TryWrite(work);
 

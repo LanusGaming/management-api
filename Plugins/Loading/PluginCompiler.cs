@@ -346,6 +346,7 @@ public static partial class PluginCompiler
 
                 string? keyField = null;
                 YamlNode? keyNode = null;
+                var settings = new Dictionary<string, SettingValue>(StringComparer.Ordinal);
                 var data = new List<(string, Expr)>();
                 var fields = new Dictionary<string, StaticType>(StringComparer.Ordinal);
 
@@ -385,11 +386,30 @@ public static partial class PluginCompiler
                                 fields[fieldName] = result.Type;
                             }
                             break;
+                        case var setting when type.OutputSettings?.Contains(setting) == true:
+                            if (ReadSetting(settingValue, setting, SettingKind.Text) is not { } value)
+                                break;
+                            if (type.CheckOutputSetting?.Invoke(setting, value.Text!) is { } invalid)
+                                source.Error(settingValue, invalid);
+                            else
+                                settings[setting] = value;
+                            break;
                         default:
-                            source.Error(settingNode, $"an output has 'key' and 'data', not '{YamlSource.Key(settingNode)}'");
+                            var allowed = new List<string>(type.OutputSettings ?? []);
+                            if (type.RawVariable is not null)
+                                allowed.AddRange(["key", "data"]);
+                            source.Error(settingNode, allowed.Count == 0
+                                ? $"a {type.Name} output has no settings, write {outputName}: {{}}"
+                                : $"a {type.Name} output has {string.Join(" and ", allowed.Select(a => $"'{a}'"))}, not '{YamlSource.Key(settingNode)}'");
                             break;
                     }
                 }
+
+                var missing = (type.OutputSettings ?? []).Where(s => !outputSettings.Children.Keys.Any(k => YamlSource.Key(k) == s)).ToList();
+                foreach (var setting in missing)
+                    source.Error(outputNode, setting == "cron"
+                        ? $"output '{outputName}' needs a schedule, e.g. cron: \"0 8 * * *\" (every day at 08:00)"
+                        : $"output '{outputName}' needs '{setting}'");
 
                 if (keyField is not null && !fields.ContainsKey(keyField))
                     source.Error(keyNode!, $"key must name one of the output's data fields ({(fields.Count == 0 ? "it has none" : string.Join(", ", fields.Keys))})");
@@ -401,6 +421,7 @@ public static partial class PluginCompiler
                     Source = sourceName,
                     Name = outputName,
                     KeyField = keyField,
+                    Settings = settings,
                     Data = data,
                     Type = StaticType.Record(fields),
                 };
