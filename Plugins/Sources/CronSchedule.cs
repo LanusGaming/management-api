@@ -39,7 +39,8 @@ public sealed class CronSchedule
         }
     }
 
-    // The first run strictly after `after`, or null if there is none (e.g. 30 February)
+    // The first run strictly after `after`, or null if there is none (e.g. 30 February). In UTC: Cronos
+    // returns it with the zone's offset, which the database can't store.
     public DateTimeOffset? Next(DateTimeOffset after, TimeZoneInfo zone) =>
-        _expression.GetNextOccurrence(after, zone);
+        _expression.GetNextOccurrence(after, zone)?.ToUniversalTime();
 }

@@ -20,8 +20,10 @@ public class CronScheduleTests
     public void Runs_in_the_given_time_zone()
     {
         // 03:15 in Berlin is 02:15 UTC in winter
-        Assert.Equal(new DateTimeOffset(2026, 12, 9, 2, 15, 0, TimeSpan.Zero),
-            Parse("15 3 * * *").Next(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero), Berlin));
+        var next = Parse("15 3 * * *").Next(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero), Berlin);
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 9, 2, 15, 0, TimeSpan.Zero), next);
+        Assert.Equal(TimeSpan.Zero, next!.Value.Offset); // the database only stores UTC
     }
 
     [Fact]
