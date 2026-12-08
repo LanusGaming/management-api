@@ -48,7 +48,7 @@ public static partial class Notifications
     public static readonly IReadOnlyDictionary<Severity, NotificationSettings> BuiltinDefaults = new Dictionary<Severity, NotificationSettings>
     {
         [Severity.Critical] = new(
-            new(new(true, NtfyPriority.Urgent, "server", TimeSpan.Zero, TimeSpan.Zero, null, true),
+            new(new(true, NtfyPriority.High, "server", TimeSpan.Zero, TimeSpan.Zero, null, true),
                 new(false, true, TimeSpan.Zero, TimeSpan.Zero, null)),
             new(new(true, NtfyPriority.Low, "server", TimeSpan.Zero, TimeSpan.Zero, null, false),
                 new(false, false, TimeSpan.Zero, TimeSpan.Zero, null))),

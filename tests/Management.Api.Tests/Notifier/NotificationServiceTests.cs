@@ -137,12 +137,12 @@ public class NotificationServiceTests
     private IEnumerable<string> NtfySent => _ntfy.Sent.Select(s => $"{s.Notification.Kind}:{s.Notification.Event}");
 
     [Fact]
-    public async Task A_critical_state_pushes_urgently_and_its_end_quietly()
+    public async Task A_critical_state_pushes_loudly_and_its_end_quietly()
     {
         var state = await Open("outage");
 
         var (_, start) = Assert.Single(_ntfy.Sent);
-        Assert.Equal(("test: outage (jellyfin)", "outage", NtfyPriority.Urgent), (start.Title, start.Body, start.Priority));
+        Assert.Equal(("test: outage (jellyfin)", "outage", NtfyPriority.High), (start.Title, start.Body, start.Priority));
 
         await Advance(TimeSpan.FromMinutes(5));
         await End(state);

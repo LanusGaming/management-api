@@ -536,7 +536,7 @@ Durations are written as in expressions (`0s`, `10m`, `6h`).
 ```yaml
 critical:
   on_trigger:
-    ntfy:  { enabled: true,  priority: urgent,  topic: server, delay: 0s, cooldown: 0s, repeat: off, fallback: email }
+    ntfy:  { enabled: true,  priority: high,    topic: server, delay: 0s, cooldown: 0s, repeat: off, fallback: email }
     email: { enabled: false, important: true,   delay: 0s, cooldown: 0s, repeat: off }
   on_end:
     ntfy:  { enabled: true,  priority: low,     topic: server, delay: 0s, cooldown: 0s, fallback: off }
