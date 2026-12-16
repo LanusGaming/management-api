@@ -138,8 +138,9 @@ comes first. Every request counts as use; "last used" is written at most once a 
 
 **Storage**: table `Users` (`Id`, `Name`, `PasswordHash` (bcrypt), `Role`, `CreatedAt`) and table
 `Sessions` (`Id` = SHA-256 of the cookie value, `UserId`, `CreatedAt`, `LastUsedAt`, `UserAgent`).
-Only the hash is stored, so a copy of the database can't be used to log in. Valid sessions are cached
-in memory; logging out removes them from the cache too.
+Only the hash is stored, so a copy of the database can't be used to log in. All sessions are held
+in memory (loaded at startup, added on login, removed on logout); the database only keeps them across
+restarts, so session rows changed there by hand only count after a restart.
 
 **Protection against other sites** (CSRF): requests that change something (`POST`, `PATCH`,
 `DELETE`) must carry an `Origin` header naming the dashboard's own address; otherwise `403`.

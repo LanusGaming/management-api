@@ -18,7 +18,15 @@ public class SessionServiceTests(DatabaseFixture database)
         await db.SaveChangesAsync();
 
         var time = new ManualTime(EngineHarness.Start);
-        return (new SessionService(database.Scopes, time), time, user);
+        return (await RestartAsync(time), time, user);
+    }
+
+    // A fresh service, as after an API restart: Program.cs loads it before the first request
+    private async Task<SessionService> RestartAsync(ManualTime time)
+    {
+        var sessions = new SessionService(database.Scopes, time);
+        await sessions.LoadAsync();
+        return sessions;
     }
 
     private async Task<Session?> Row(string token) =>
@@ -102,8 +110,48 @@ public class SessionServiceTests(DatabaseFixture database)
         var (sessions, time, user) = await StartAsync();
         var token = await sessions.CreateAsync(user, null);
 
-        var afterRestart = new SessionService(database.Scopes, time); // empty cache: reads the database
-        Assert.NotNull(await afterRestart.ValidateAsync(token));
+        var afterRestart = await RestartAsync(time);
+        Assert.Equal(new SessionUser(user.Id, "tester", Role.Admin), await afterRestart.ValidateAsync(token));
+    }
+
+    [DatabaseFact]
+    public async Task A_logout_after_a_restart_stays_a_logout()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+        var afterRestart = await RestartAsync(time);
+
+        // Before, the first check after a restart read the database, and a logout at that moment could be
+        // put back into the cache by it. Now nothing adds to the cache except a login.
+        await Task.WhenAll(afterRestart.ValidateAsync(token), afterRestart.EndAsync(token));
+
+        Assert.Null(await afterRestart.ValidateAsync(token));
+        Assert.Null(await Row(token));
+        Assert.Null(await (await RestartAsync(time)).ValidateAsync(token));
+    }
+
+    [DatabaseFact]
+    public async Task The_memory_is_the_authority_until_the_next_restart()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        // Rows changed by hand only count after a restart (docs/api.md, section 3)
+        await database.NewContext().Sessions.ExecuteDeleteAsync();
+        Assert.NotNull(await sessions.ValidateAsync(token));
+        Assert.Null(await (await RestartAsync(time)).ValidateAsync(token));
+    }
+
+    [DatabaseFact]
+    public async Task Ended_sessions_are_refused_after_a_restart_too()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        time.Now += TimeSpan.FromDays(8);
+        var afterRestart = await RestartAsync(time); // loads it, although it ended while the API was down
+        Assert.Null(await afterRestart.ValidateAsync(token));
+        Assert.Null(await Row(token));
     }
 
     [DatabaseFact]

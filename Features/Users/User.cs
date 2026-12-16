@@ -12,7 +12,7 @@ public class User
     public long Id { get; set; }
     public required string Name { get; set; }
     public required string PasswordHash { get; set; } // bcrypt
-    public Role Role { get; set; }
+    public required Role Role { get; set; } // required: the enum's default would be Admin
     public DateTimeOffset CreatedAt { get; set; }
 }
 

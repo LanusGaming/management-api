@@ -116,4 +116,7 @@ using (var scope = app.Services.CreateScope())
     db.Database.Migrate();
 }
 
+// Before the first request: from now on a session that isn't in memory is invalid
+await app.Services.GetRequiredService<SessionService>().LoadAsync();
+
 app.Run();

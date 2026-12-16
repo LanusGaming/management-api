@@ -11,8 +11,11 @@ namespace Management.Api.Features.Users;
 public sealed record SessionUser(long Id, string Name, Role Role);
 
 // Creates, checks and ends sessions (docs/api.md, section 3). The cookie holds a random value; the
-// database holds its hash. Checked sessions are cached in memory, so a request costs no database read,
-// and "last used" is written at most once a minute.
+// database holds its hash. All sessions are held in memory: loaded once at startup (LoadAsync, before the
+// first request), added on login, removed on logout. So the cache is the authority: a session missing from
+// it is invalid, and checking one costs no database read. The database only keeps them across restarts,
+// which also means rows changed there by hand only count after a restart. "Last used" is written at most
+// once a minute.
 public sealed class SessionService(IServiceScopeFactory scopes, TimeProvider time)
 {
     public const string CookieName = "session";
@@ -29,6 +32,18 @@ public sealed class SessionService(IServiceScopeFactory scopes, TimeProvider tim
         public DateTimeOffset LastUsedAt { get; set; } = lastUsedAt;
     }
 
+    // Fills the cache with every session in the database. Program.cs runs this before the API takes requests.
+    public async Task LoadAsync()
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var rows = await db.Sessions.AsNoTracking().Include(s => s.User).ToListAsync();
+
+        _cache.Clear();
+        foreach (var row in rows)
+            _cache[row.Id] = new CachedSession(ToSessionUser(row.User), row.CreatedAt, row.LastUsedAt);
+    }
+
     // A new session for the user; returns the value for the cookie
     public async Task<string> CreateAsync(User user, string? userAgent)
     {
@@ -37,15 +52,18 @@ public sealed class SessionService(IServiceScopeFactory scopes, TimeProvider tim
 
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var id = Hash(token);
         db.Sessions.Add(new Session
         {
-            Id = Hash(token),
+            Id = id,
             UserId = user.Id,
             CreatedAt = now,
             LastUsedAt = now,
             UserAgent = userAgent is { Length: > 300 } ? userAgent[..300] : userAgent,
         });
         await db.SaveChangesAsync();
+
+        _cache[id] = new CachedSession(ToSessionUser(user), now, now);
         return token;
     }
 
@@ -53,18 +71,10 @@ public sealed class SessionService(IServiceScopeFactory scopes, TimeProvider tim
     public async Task<SessionUser?> ValidateAsync(string token)
     {
         var id = Hash(token);
-        var now = time.GetUtcNow();
-
         if (!_cache.TryGetValue(id, out var session))
-        {
-            using var scope = scopes.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var row = await db.Sessions.AsNoTracking().Include(s => s.User).FirstOrDefaultAsync(s => s.Id == id);
-            if (row is null)
-                return null;
-            session = _cache.GetOrAdd(id, new CachedSession(
-                new SessionUser(row.User.Id, row.User.Name, row.User.Role), row.CreatedAt, row.LastUsedAt));
-        }
+            return null;
+
+        var now = time.GetUtcNow();
 
         if (now - session.LastUsedAt > IdleTimeout || now - session.CreatedAt > MaxAge)
         {
@@ -107,6 +117,9 @@ public sealed class SessionService(IServiceScopeFactory scopes, TimeProvider tim
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Sessions.Where(s => s.Id == id).ExecuteDeleteAsync();
     }
+
+    // Copied into the cache: a later change of a user's name or role has to update the cache as well
+    private static SessionUser ToSessionUser(User user) => new(user.Id, user.Name, user.Role);
 
     public static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }
