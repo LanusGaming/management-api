@@ -34,7 +34,8 @@ keeps working unchanged until its page is redesigned.
 | `GET /events/{id}` | WIP | one event, for the detail page | 6 |
 | `GET /events/counts` | WIP | events per time bucket, for Insights | 6 |
 | `GET /states?open=true` | Now | current problems | 6 |
-| `GET /states` (closed ones), `GET /states/{id}`, `POST /states/{id}/end` | WIP | problem history, detail, ending by hand | 6 |
+| `POST /states/{id}/end` | Kept | end an open problem by hand (no push) | 6 |
+| `GET /states` (closed ones), `GET /states/{id}` | WIP | problem history, detail | 6 |
 | `GET /notifications`, `POST /notifications/test` | Kept, WIP | sent pushes and emails; test send | 7 |
 | `GET /plugins`, `POST /plugins/reload`, `POST /plugins/{plugin}/test/{source}/{output}` | Kept, WIP | admin: plugin status, reload, dry runs | 7 |
 | `GET/PUT /user/layouts/{scope}/{platform}` | WIP | your widget layouts | 7 |
@@ -212,6 +213,9 @@ GET /metrics?target=host&metric=cpu.percent&range=24h&step=5m
 ```
 
 - **Window**: default `range=1h`.
+- `step` reads the coarsest rollup that still has that much detail. Rollups are filled by
+  TimescaleDB jobs every bucket interval, so their most recent bucket may still be missing; without
+  `step`, the last day comes from the raw samples, up to the current second.
 - `step` (optional): the bucket width. Without it, the finest the data has for that window: 1 s for
   the last day, then 1 min (30 days), 5 min (a year), 15 min. Too fine for the window is widened to
   the finest available; the response says which `step` was used.
@@ -250,6 +254,10 @@ Every event has the same shape:
 **Filters** (the same on all three endpoints): `source` (`*` stands for any name:
 `source=plugin.*`), `event`, `state` (`true`: only events linked to a problem; `false`: only
 others), `key`, `severity`. Numbered `match[n]` groups for several combinations (section 2).
+
+Stored events are plugin events, so for `GET /events` and `GET /states` a source must be `*` or
+`plugin.<name>` to find anything; `docker.docker` events and problems ending only come through the
+stream. `*` works the same in `event` and `key`.
 
 | Endpoint | |
 |---|---|

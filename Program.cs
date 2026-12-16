@@ -7,6 +7,7 @@ using Management.Api.Plugins.Sources;
 using Management.Api.Plugins.Storage;
 using Management.Api.Services;
 using System.Threading.RateLimiting;
+using Management.Api.Features.Events;
 using Management.Api.Features.Shared;
 using Management.Api.Features.Users;
 using Microsoft.AspNetCore.Authentication;
@@ -41,8 +42,10 @@ builder.Services.AddSingleton<DatabaseEventStore>();
 builder.Services.AddSingleton<IEventStore>(services => services.GetRequiredService<DatabaseEventStore>());
 builder.Services.AddSingleton<IDockerEvents, DockerEventStream>();
 builder.Services.AddSingleton<PluginHost>();
-builder.Services.AddSingleton<Broadcaster<EventStreamItem>>();
-builder.Services.AddSingleton<IEventSubscriber, EventStream>();
+// Everything /api/events/stream sends: plugin events, problems ending, container changes
+builder.Services.AddSingleton<Broadcaster<EventItem>>();
+builder.Services.AddSingleton<IEventSubscriber, PluginEventFeed>();
+builder.Services.AddHostedService<ContainerChangeFeed>();
 
 // Notifications (docs/plugins.md, section 6)
 builder.Services.AddSingleton<INotificationStore, DatabaseNotificationStore>();

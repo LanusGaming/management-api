@@ -7,7 +7,6 @@ services:
     restart: unless-stopped
     depends_on:
       - management_api
-      - auth_api
 
   management_api:
     image: git.patrick-dev.net/patrick/management-api:latest
@@ -16,7 +15,6 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: "Production"
       ConnectionStrings__DefaultConnection: "Host=dashboard_database;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}"
-      Jwt__Authority: "http://auth_api:8080"
       TZ: "Europe/Berlin"
       Notifications__Ntfy__Url: "http://ntfy"
       Notifications__Ntfy__Token: "${NTFY_TOKEN}"
@@ -37,7 +35,6 @@ services:
       - hooks  # apps sending webhooks to plugins (http://management_api:8080/api/hooks/…)
     depends_on:
       - dashboard_database
-      - auth_api
 
   # Counts regular-file I/O per container with eBPF, see fileio-tracer/
   fileio_tracer:
@@ -51,21 +48,6 @@ services:
       - /lib/modules:/lib/modules:ro
       - /tmp/fileio:/run/fileio
 
-  auth_api:
-    image: git.patrick-dev.net/patrick/auth-api:latest
-    container_name: auth_api
-    restart: unless-stopped
-    environment:
-      ASPNETCORE_ENVIRONMENT: "Production"
-      ConnectionStrings__DefaultConnection: "Host=auth_database;Port=5432;Database=${AUTH_DB_NAME};Username=${AUTH_DB_USER};Password=${AUTH_DB_PASSWORD}"
-      Jwt__SigningKeyPem: "${JWT_SIGNING_KEY}"
-      Jwt__KeyId: "${JWT_KEY_ID}"
-      Jwt__Issuer: "http://auth_api:8080"
-      Jwt__AccessTokenExpiryMinutes: "15"
-      Jwt__RefreshTokenExpiryDays: "7"
-    depends_on:
-      - auth_database
-
   dashboard_database:
     image: timescale/timescaledb:latest-pg16
     container_name: dashboard_database
@@ -77,16 +59,6 @@ services:
     volumes:
       - /mnt/user/database/dashboard/timescaledb:/var/lib/postgresql/data
 
-  auth_database:
-    image: postgres:16-alpine
-    container_name: auth_database
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: "${AUTH_DB_USER}"
-      POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD}"
-      POSTGRES_DB: "${AUTH_DB_NAME}"
-    volumes:
-      - /mnt/user/database/dashboard/auth-postgres:/var/lib/postgresql/data
 
 networks:
   default:

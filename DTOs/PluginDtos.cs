@@ -95,14 +95,6 @@ public sealed class NotificationDto
     };
 }
 
-// One item of /api/events/stream: an event occurred, or a state ended
-public sealed class EventStreamItem
-{
-    public required string Type { get; init; } // "occurred" or "ended"
-    public EventDto? Event { get; init; }
-    public StateDto? State { get; init; }
-}
-
 public sealed class PluginsDto
 {
     public required string Folder { get; init; }
