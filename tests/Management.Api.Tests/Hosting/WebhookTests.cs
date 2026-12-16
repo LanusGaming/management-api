@@ -118,14 +118,15 @@ public class PluginTesterTests
     {
         var harness = EngineHarness.Docker();
         await harness.Docker("die", "jellyfin", exitCode: 1);
+        await harness.Advance(10);
         var real = harness.Open("crashed", "jellyfin")!;
         var storedBefore = harness.Store.Occurrences.Count;
 
         var result = await PluginTester.RunAsync(harness.Engine.Plugin, harness.Store, harness.Time, TimeZoneInfo.Utc,
             "docker", "event", EngineHarness.DockerRaw("die", "jellyfin", exitCode: 2));
 
-        Assert.Contains(result.Events, e => e is { Event: "crashed", State: "repeat" });
-        Assert.Contains(result.Pending, p => p is { Event: "down", Kind: "open" } && p.DueAt == EngineHarness.Start.AddSeconds(60));
+        // The new die is only decided after 10 s (was the container removed?), so it's reported as pending
+        Assert.Contains(result.Pending, p => p is { Event: "unexpected_die", Kind: "open" } && p.DueAt == EngineHarness.Start.AddSeconds(20));
         Assert.Equal(0, real.Repeats);
         Assert.Equal(storedBefore, harness.Store.Occurrences.Count);
         Assert.Single(harness.Store.Checks); // only the real die's check

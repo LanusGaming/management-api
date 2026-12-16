@@ -29,8 +29,10 @@ events:
   unhealthy: on docker.event if docker.event.health == "unhealthy"
   healthy:   on docker.event if docker.event.health == "healthy"
 
-  # A die that nobody asked for: no kill in the 30 s before it
-  unexpected_die: on die if !within(-30s, kill) -> *
+  # A die that nobody asked for: no kill in the 30 s before it, and no removal right after it
+  # (docker run --rm and compose run --rm remove one-off containers as soon as they exit).
+  # Decided 10 s after the die, so crashes show up with that delay.
+  unexpected_die: on die if !within(-30s, kill) && !within(10s, destroy) -> *
 
   crashed: |
     warning on unexpected_die if unexpected_die.exit_code != 0 -> *

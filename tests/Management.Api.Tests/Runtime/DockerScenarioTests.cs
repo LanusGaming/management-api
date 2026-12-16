@@ -28,11 +28,32 @@ public class DockerScenarioTests
     }
 
     [Fact]
+    public async Task One_off_containers_that_are_removed_right_away_are_not_crashes()
+    {
+        var h = EngineHarness.Docker();
+
+        // docker run --rm / compose run --rm: the container exits and Docker removes it at once
+        await h.Docker("die", "adoring_sammet", exitCode: 1);
+        h.Time.Now += TimeSpan.FromMilliseconds(20); // Docker removes it a few ms later
+        await h.Docker("destroy", "adoring_sammet");
+        await h.Docker("die", "games-steam-prefill-run-78c4e8a92df1", exitCode: 0);
+        await h.Advance(1);
+        await h.Docker("destroy", "games-steam-prefill-run-78c4e8a92df1");
+        await h.Advance(TimeSpan.FromMinutes(15));
+
+        Assert.Empty(h.OpenStates);
+        Assert.Empty(h.Stored("unexpected_die"));
+        Assert.Empty(h.Sink.Occurred.Where(o => o.Occurrence.Severity is not null));
+        Assert.Empty(h.Sink.Errors);
+    }
+
+    [Fact]
     public async Task A_crash_opens_crashed_and_a_stable_restart_ends_it()
     {
         var h = EngineHarness.Docker();
 
         await h.Docker("die", "jellyfin", exitCode: 1);
+        await h.Advance(10); // decided 10 s after the die (was the container removed?)
         var crashed = h.Open("crashed", "jellyfin");
         Assert.NotNull(crashed);
         Assert.Equal("jellyfin crashed (exit code 1)", crashed.Message);
@@ -46,7 +67,7 @@ public class DockerScenarioTests
         await h.Advance(TimeSpan.FromMinutes(2));
         Assert.Null(h.Open("crashed", "jellyfin"));
         Assert.Equal("jellyfin has been running again for 2 min", crashed.EndMessage);
-        Assert.Equal(TimeSpan.FromSeconds(5), crashed.Duration);
+        Assert.Equal(TimeSpan.FromSeconds(15), crashed.Duration);
         Assert.Contains(h.Sink.Ended, e => e.State == crashed && e.Notify);
     }
 
@@ -102,6 +123,7 @@ public class DockerScenarioTests
 
         await h.Docker("oom", "immich");
         await h.Docker("die", "immich", exitCode: 137);
+        await h.Advance(10);
 
         Assert.Equal("immich was killed for running out of memory", h.Open("out_of_memory", "immich")!.Message);
         Assert.NotNull(h.Open("crashed", "immich"));
@@ -178,6 +200,7 @@ public class DockerScenarioTests
         await h.Docker("kill", "jellyfin");
         await h.Docker("create", "jellyfin", imageId: "sha:a");
         await h.Docker("die", "vault", exitCode: 1);
+        await h.Advance(10);
 
         Assert.Single(h.Stored("kill"));                       // within(-30s, kill)
         Assert.Empty(h.Stored("create"));                      // no window names it

@@ -128,6 +128,7 @@ public class EngineRuleTests
 
         // A changed `down` drops checks made by the old definition
         await h.Docker("die", "vault", exitCode: 1);
+        await h.Advance(10); // unexpected_die decided: now the `down` check exists
         var yaml = File.ReadAllText(Path.Combine(RepositoryRoot(), "shipped-plugins", "docker.yaml"))
             .Replace("if !within(60s, start)", "if !within(90s, start)");
         h.Reload(Ok(PluginCompiler.Compile("docker", "docker.yaml", yaml, null, null, Notifications.BuiltinDefaults)));
@@ -159,6 +160,7 @@ public class EngineRuleTests
         var h = EngineHarness.Docker();
         await h.Docker("kill", "jellyfin");
         await h.Docker("die", "vault", exitCode: 1);
+        await h.Advance(10); // unexpected_die is decided 10 s after the die
 
         h.Time.Now += TimeSpan.FromMinutes(30) + TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1);
         await h.Engine.PruneAsync();
