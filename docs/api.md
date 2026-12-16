@@ -28,7 +28,7 @@ keeps working unchanged until its page is redesigned.
 | `GET /containers/{name}/logs` | WIP | log lines, and live | 4 |
 | `GET /metrics` | Now | metric history of the host and containers | 5 |
 | `GET /metrics/stream` | Now | metric values, live, every second | 5 |
-| `GET /metrics/series` | WIP | which metrics exist for which target (for widget settings) | 5 |
+| `GET /metrics/available` | Now | every metric that exists, with its unit (formatting, widget settings) | 5 |
 | `GET /events` | Now | events, newest first | 6 |
 | `GET /events/stream` | Now | events live, including problem and container changes | 6 |
 | `GET /events/{id}` | WIP | one event, for the detail page | 6 |
@@ -61,11 +61,11 @@ refines goes into query parameters.
 **Query parameters**
 - camelCase, the same names as the JSON fields.
 - Several values: repeat the parameter (`?key=jellyfin&key=immich`).
-- **Several combinations at once**: plain parameters are one group, and all of them must match
-  (`?source=plugin.docker&key=jellyfin`). To ask for several groups at once, number them; a result
-  matches if any group matches: `?match[0].target=host&match[0].metric=net.rx&match[1].target=container.jellyfin`.
-  ASP.NET reads this form natively, and every value is its own URL-encoded parameter, so values may
-  contain any character.
+- **Filters**: different parameters must all match (`?source=plugin.docker&key=jellyfin`); several
+  values of one parameter mean any of them. There are no combined filter groups: a metric is named in
+  full (`host.cpu.percent`, section 5), so one parameter selects any mix of series, and the few live
+  events are sorted by the dashboard itself (section 8).
+- `*` in a filter value stands for any characters, dots included.
 - **Time windows**: either `range` (`90m`, `24h`, `7d`, ending now or at `to`) or `from` and `to`
   (RFC 3339). Never both `range` and `from`. Endpoints that cover a period have a **default window**
   (stated with each), so a request without one never returns the whole history. Where results are
@@ -73,7 +73,8 @@ refines goes into query parameters.
 
 **JSON**
 - camelCase names. Times are RFC 3339 in UTC (`2026-12-16T10:24:48Z`).
-- Units are in the metric or field name, never guessed: `…Bytes`, `…Seconds`, `cpu.percent`.
+- Units are part of a field's name (`…Bytes`, `…Seconds`); a metric's unit is listed by
+  `/metrics/available` (section 5). Never guessed.
 - Enums are lowercase text: `running`, `critical`.
 
 **Lists** are an object, never a bare array, newest first:
@@ -186,10 +187,10 @@ the dashboard then reloads that container (section 6).
 
 ## 5. Metrics
 
-All numbers about the host and the containers. A **target** is `host` or `container.<name>`
-(`container.jellyfin`), the same `<type>.<name>` form as event sources; so a container may even be
-called `host`. As a filter, `container.*` stands for every container. A **metric** is one measured
-value of a target.
+All numbers about the host and the containers. Every series has a **full name**: `host.<metric>` or
+`container.<name>.<metric>`, e.g. `host.cpu.percent`, `container.jellyfin.net.rx`. The first parts
+are the target, in the same `<type>.<name>` form as event sources, so a container may even be called
+`host`.
 
 **Host metrics**: `cpu.percent`, `cpu.iowait` (%, 100 = one full core, like `docker stats`),
 `load.1`, `memory.used`, `memory.total` (bytes), `net.<interface>.rx` / `.tx` (bytes/s),
@@ -199,18 +200,40 @@ value of a target.
 **Container metrics**: `cpu.percent`, `memory.used` (bytes), `net.rx`, `net.tx`, `file.read`,
 `file.write` (bytes/s).
 
-Both endpoints take the same selection: `target` and `metric`, repeatable, or numbered `match[n]`
-groups (section 2). Without `target`: the host and all containers; without `metric`: every metric of
-each target.
+**Selecting**: `metric`, repeatable. Each value is a full name or a pattern, `*` standing for any
+characters: `container.jellyfin.*` (all of jellyfin), `container.*.cpu.percent` (every container's
+CPU), `host.disk.*.busy`, `*` (everything). A series is included if any value matches it; without
+`metric`, everything is. Patterns are compared with the full names of the series that exist, so
+nothing has to be split apart or escaped. One catch: Docker allows dots in container names, so
+`container.jellyfin.*` would also match a container called `jellyfin.old` (no container on this server
+has a dot in its name).
+
+### Available metrics
+
+```
+GET /metrics/available
+{ "items": [
+    { "metric": "host.cpu.percent", "unit": "percent" },
+    { "metric": "host.net.br0.rx", "unit": "bytesPerSecond" },
+    { "metric": "container.jellyfin.memory.used", "unit": "bytes" }
+] }
+```
+
+Every series that exists now: the host's (whatever disks, interfaces and sensors this machine has)
+and the container metrics of every container Docker knows. Takes `metric` like the others.
+**Units**: `percent`, `bytes`, `bytesPerSecond`, `celsius`, `rpm`, `watts`, `number` (e.g. `load.1`).
+The API is the only place that knows them; the dashboard formats values by unit and builds the choices
+in widget settings from this list. It changes rarely: the dashboard keeps it and reloads it when a
+container is created or removed.
 
 ### History
 
 ```
-GET /metrics?target=host&metric=cpu.percent&range=24h&step=5m
+GET /metrics?metric=host.cpu.percent&range=24h&step=5m
 {
   "from": "…", "to": "…", "step": "5m",
   "series": [
-    { "target": "host", "metric": "cpu.percent", "points": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …] }
+    { "metric": "host.cpu.percent", "unit": "percent", "points": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …] }
   ]
 }
 ```
@@ -222,21 +245,21 @@ GET /metrics?target=host&metric=cpu.percent&range=24h&step=5m
 - `step` (optional): the bucket width. Without it, the finest the data has for that window: 1 s for
   the last day, then 1 min (30 days), 5 min (a year), 15 min. Too fine for the window is widened to
   the finest available; the response says which `step` was used.
+- Each series carries its `unit`, so charts of a container that no longer exists still format.
 - Each point is `[time, average, min, max]`, a list rather than an object: a day at 1 s is 86,400
   points per series.
 
 ### Live
 
 ```
-GET /metrics/stream?match[0].target=host&match[0].metric=cpu.percent&match[1].target=container.jellyfin&match[1].metric=net.rx
+GET /metrics/stream?metric=host.cpu.percent&metric=container.jellyfin.net.rx
 ```
 
 Every second one message: `event: metrics`,
-`data: { "time", "targets": { "host": { "cpu.percent": 23.1 }, "container.jellyfin": { "net.rx": 51200 } } }`.
+`data: { "time": "…", "values": { "host.cpu.percent": 23.1, "container.jellyfin.net.rx": 51200 } }`.
 The first message comes right after connecting, so this is also how a widget gets a current value.
-
-**WIP**: `GET /metrics/series`: which metrics exist for which target (disk, network and sensor names
-depend on the machine), for choosing them in widget settings.
+Units aren't repeated every second: they come from `/metrics/available`. Only running containers have
+live values.
 
 ## 6. Events and problems
 
@@ -256,7 +279,7 @@ Every event has the same shape:
 
 **Filters** (the same on all three endpoints): `source` (`*` stands for any name:
 `source=plugin.*`), `event`, `state` (`true`: only events linked to a problem; `false`: only
-others), `key`, `severity`. Numbered `match[n]` groups for several combinations (section 2).
+others), `key`, `severity`.
 
 Stored events are plugin events, so for `GET /events` and `GET /states` a source must be `*` or
 `plugin.<name>` to find anything; `docker.docker` events and problems ending only come through the
@@ -265,7 +288,7 @@ stream. `*` works the same in `event` and `key`.
 | Endpoint | |
 |---|---|
 | `GET /events` | stored events (plugin events; `docker.docker` events are only live). Window: default `range=24h`. Paged |
-| `GET /events/stream` | everything as it happens: `event: event`, `data`: one event |
+| `GET /events/stream` | everything as it happens: `event: event`, `data`: one event. Takes the filters too; the dashboard opens it without any (section 8) |
 | `GET /states?open=true` | current problems, newest first; filters `source`, `event`, `key`, `severity`. No window: open means now |
 
 **WIP**: `GET /events/{id}`; `GET /events/counts?step=1h` (events per bucket, for Insights);
@@ -294,12 +317,15 @@ right after the headers gets them through the proxies at once, so `EventSource` 
 open immediately; another (`: ping`) every 15 s keeps idle connections open. Nothing is replayed after
 a reconnect.
 
-**In the dashboard**, each widget declares exactly what it needs (e.g. `{ target: "container.jellyfin",
-metric: "net.rx" }`). A stream manager turns each wish into one `match[n]` group and keeps **one
-connection per stream**, so a page holds at most two: browsers allow only 6 connections per server
-over HTTP/1.1, which the Vite dev server uses, and an open stream occupies one for as long as it
-runs. When the combined set changes, the manager reopens the stream, waiting a moment so that several
-changes cause one reconnect.
+**In the dashboard** there is **one connection per stream**, so a page holds at most two: browsers
+allow only 6 connections per server over HTTP/1.1, which the Vite dev server uses, and an open stream
+occupies one for as long as it runs.
+- **Metrics**: each widget names the series it wants (`host.cpu.percent`); the dashboard opens the
+  stream with all of them (`?metric=…&metric=…`) and reopens it when the set changes, waiting a moment
+  so that several changes cause one reconnect. Everything (`*`) would be about 9 KB/s with 58
+  containers, which matters on a phone.
+- **Events**: opened without filters, since there are only a few a minute; the dashboard decides which
+  lists an event concerns.
 
 What arrives goes into TanStack Query's cache:
 - metric values with `setQueryData`, so widgets read them like any other data;
@@ -337,7 +363,8 @@ state, `429` too many requests.
 | Errors as Problem Details with named extension fields | RFC 9457, Zalando; ASP.NET Core supports it natively |
 | `from`/`to`/`step`, series as `[time, value]` lists | Prometheus HTTP API (`query_range`) |
 | camelCase query parameters | Google, Azure (Zalando uses snake_case) |
-| Numbered groups `match[n].field` for several filter combinations | ASP.NET model binding (the same form Rails and the `qs` library use) |
+| Dotted metric names selected with `*` patterns | Graphite metric paths and globs (`servers.*.cpu.load`; there `*` stays within one part, here it may span dots, so container names need no special case) |
+| Units listed next to the metrics, not in every value | Prometheus metadata API (`/api/v1/metadata`: type, help text and unit per metric) |
 | Streams next to the endpoint they mirror; one connection per stream in the browser | MDN `EventSource` (6 connections per server over HTTP/1.1) |
 | Reload what changed instead of rebuilding state from events | TanStack Query maintainer's recommendation (invalidation); Kubernetes "list, then watch" |
 | No tokens in URLs | OWASP REST Security Cheat Sheet |

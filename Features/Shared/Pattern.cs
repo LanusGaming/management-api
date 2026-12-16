@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace Management.Api.Features.Shared;
 
-// A filter value where * stands for any text (docs/api.md, section 2): "plugin.*", "container.jelly*",
-// or an exact value without a *
+// A filter value where * stands for any text, dots included (docs/api.md, section 2): "plugin.*",
+// "container.*.cpu.percent", or an exact value without a *
 public sealed class Pattern
 {
     private readonly Regex _regex;
@@ -36,6 +36,20 @@ public sealed class Pattern
                 _ => c.ToString(),
             });
         return like.ToString();
+    }
+
+    // Whether some value starting with `prefix` (or ending with `suffix`) could match. Used to skip
+    // queries that can't find anything; a wrong "true" only costs a query.
+    public bool CanStartWith(string prefix)
+    {
+        var start = Text.Split('*')[0]; // every match starts with this
+        return start.StartsWith(prefix, StringComparison.Ordinal) || (Text.Contains('*') && prefix.StartsWith(start, StringComparison.Ordinal));
+    }
+
+    public bool CanEndWith(string suffix)
+    {
+        var end = Text.Split('*')[^1]; // every match ends with this
+        return end.EndsWith(suffix, StringComparison.Ordinal) || (Text.Contains('*') && suffix.EndsWith(end, StringComparison.Ordinal));
     }
 
     // Empty = no filter: anything matches

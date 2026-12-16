@@ -34,17 +34,12 @@ public class MetricHistoryQueryTests(DatabaseFixture database)
         }
         await db.SaveChangesAsync();
 
-        var errors = new Dictionary<string, string[]>();
-        var groups = MetricGroup.From([], [], [
-            new MetricGroupQuery { Target = ["host"], Metric = ["cpu.*"] },
-            new MetricGroupQuery { Target = ["container.host"], Metric = ["memory.used"] },
-            new MetricGroupQuery { Target = ["host"], Metric = ["cpu.percent"] }, // overlaps the first
-        ], errors);
+        var selection = MetricSelection.From(["host.cpu.*", "container.host.memory.used", "host.cpu.percent"]); // the last overlaps the first
         // No step: the raw 1-second samples (the 1-minute rollup is filled later by a TimescaleDB job)
-        var result = await MetricHistory.QueryAsync(db, groups, now.AddHours(-1), now, null, now);
+        var result = await MetricHistory.QueryAsync(db, selection, now.AddHours(-1), now, null, now);
 
         Assert.Equal("1s", result.Step);
-        Assert.Equal([("host", "cpu.percent"), ("container.host", "memory.used")], result.Series.Select(s => (s.Target, s.Metric)));
+        Assert.Equal([("host.cpu.percent", "percent"), ("container.host.memory.used", "bytes")], result.Series.Select(s => (s.Metric, s.Unit)));
         Assert.Equal(3, result.Series[0].Points.Count);                        // not doubled by the overlap
         Assert.Equal([10.0, 10.0, 10.0], result.Series[0].Points[0][1..]);     // average, min, max
     }
@@ -79,7 +74,7 @@ public class EventQueryTests(DatabaseFixture database)
 
         async Task<Management.Api.Features.Shared.ListResponse<EventItem>> List(string[] source, bool? withState, string? after, int? limit) =>
             (Management.Api.Features.Shared.ListResponse<EventItem>)((Microsoft.AspNetCore.Mvc.OkObjectResult)
-                await controller.List(source, [], withState, [], [], null, null, null, null, after, limit)).Value!;
+                await controller.List(source, [], withState, [], [], null, null, null, after, limit)).Value!;
 
         var docker = await List(["plugin.docker"], null, null, 2);
         Assert.Equal(["m2", "m1"], docker.Items.Select(e => e.Message));

@@ -35,19 +35,9 @@ public sealed record EventItem(
     private static string? Lower(Severity? severity) => severity?.ToString().ToLowerInvariant();
 }
 
-// One match[n] group as it arrives in the query string: ?match[0].source=plugin.docker&match[0].key=jellyfin
-public sealed class EventGroupQuery
-{
-    public string[]? Source { get; set; }
-    public string[]? Event { get; set; }
-    public bool? State { get; set; }
-    public string[]? Key { get; set; }
-    public string[]? Severity { get; set; }
-}
-
-// Which events a request wants: within a group all listed fields must match (several values of one
-// field: any of them); an event is wanted if any group wants it
-public sealed record EventGroup(Pattern[] Sources, Pattern[] Events, bool? State, Pattern[] Keys, Severity[] Severities)
+// Which events a request wants (docs/api.md, section 6): every given field must match; several values
+// of one field mean any of them; none given: everything
+public sealed record EventFilter(Pattern[] Sources, Pattern[] Events, bool? State, Pattern[] Keys, Severity[] Severities)
 {
     public bool Matches(EventItem e) =>
         Pattern.AnyMatches(Sources, e.Source)
@@ -61,36 +51,25 @@ public sealed record EventGroup(Pattern[] Sources, Pattern[] Events, bool? State
     {
         get
         {
-            if (Sources.Length == 0 || Sources.Any(s => s.Text is "*" or "plugin.*"))
-                return null;
+            if (Sources.Length == 0 || Sources.Any(s => s.CanStartWith(EventItem.PluginPrefix) && !s.Text.StartsWith(EventItem.PluginPrefix)))
+                return null; // "*", "p*": can't be narrowed to plugin names
             return Sources.Where(s => s.Text.StartsWith(EventItem.PluginPrefix))
                 .Select(s => Pattern.Parse(s.Text[EventItem.PluginPrefix.Length..]))
                 .ToArray();
         }
     }
 
-    public static List<EventGroup> From(string[] source, string[] @event, bool? state, string[] key, string[] severity,
-        List<EventGroupQuery>? match, Dictionary<string, string[]> errors)
+    public static EventFilter From(string[] source, string[] @event, bool? state, string[] key, string[] severity,
+        Dictionary<string, string[]> errors)
     {
-        var queries = new List<EventGroupQuery>();
-        if (source.Length > 0 || @event.Length > 0 || state is not null || key.Length > 0 || severity.Length > 0 || match is not { Count: > 0 })
-            queries.Add(new EventGroupQuery { Source = source, Event = @event, State = state, Key = key, Severity = severity });
-        queries.AddRange(match ?? []);
-
-        var groups = new List<EventGroup>();
-        foreach (var q in queries)
+        var severities = new List<Severity>();
+        foreach (var text in severity)
         {
-            var severities = new List<Severity>();
-            foreach (var text in q.Severity ?? [])
-            {
-                if (Enum.TryParse<Severity>(text, ignoreCase: true, out var level) && !int.TryParse(text, out _))
-                    severities.Add(level);
-                else
-                    errors["severity"] = [$"'{text}' isn't a severity: use debug, info, warning or critical"];
-            }
-            groups.Add(new EventGroup(Pattern.ParseAll(q.Source), Pattern.ParseAll(q.Event), q.State,
-                Pattern.ParseAll(q.Key), [.. severities]));
+            if (Enum.TryParse<Severity>(text, ignoreCase: true, out var level) && !int.TryParse(text, out _))
+                severities.Add(level);
+            else
+                errors["severity"] = [$"'{text}' isn't a severity: use debug, info, warning or critical"];
         }
-        return groups;
+        return new EventFilter(Pattern.ParseAll(source), Pattern.ParseAll(@event), state, Pattern.ParseAll(key), [.. severities]);
     }
 }

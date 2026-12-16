@@ -20,6 +20,28 @@ public class PatternTests
         Assert.Equal(matches, Pattern.Parse(pattern).Matches(value));
 
     [Fact]
+    public void Star_spans_dots() =>
+        Assert.True(Pattern.Parse("container.*.cpu.percent").Matches("container.my.app.cpu.percent"));
+
+    [Theory]
+    [InlineData("container.*", "host.", false)]
+    [InlineData("*", "host.", true)]
+    [InlineData("h*", "host.", true)]
+    [InlineData("host.cpu.percent", "host.", true)]
+    [InlineData("host", "host.", false)]
+    public void Patterns_know_what_they_can_start_with(string pattern, string prefix, bool can) =>
+        Assert.Equal(can, Pattern.Parse(pattern).CanStartWith(prefix));
+
+    [Theory]
+    [InlineData("container.*.net.*", ".net.rx", true)]
+    [InlineData("container.*.net.*", ".cpu.percent", true)] // "container.x.net.y.cpu.percent" is possible
+    [InlineData("container.jellyfin.net.rx", ".net.rx", true)]
+    [InlineData("container.jellyfin.net.rx", ".net.tx", false)]
+    [InlineData("container.*.cpu.percent", ".memory.used", false)]
+    public void Patterns_know_what_they_can_end_with(string pattern, string suffix, bool can) =>
+        Assert.Equal(can, Pattern.Parse(pattern).CanEndWith(suffix));
+
+    [Fact]
     public void Sql_patterns_escape_like_wildcards() =>
         Assert.Equal(@"50\%\_off%", Pattern.Parse("50%_off*").ToLike());
 }
@@ -64,46 +86,41 @@ public class ListTests
 
 public class MetricSelectionTests
 {
-    private static List<MetricGroup> Groups(string[] target, string[] metric, List<MetricGroupQuery>? match = null)
+    [Fact]
+    public void Full_names_select_any_mix_of_series()
     {
-        var errors = new Dictionary<string, string[]>();
-        var groups = MetricGroup.From(target, metric, match, errors);
-        Assert.Empty(errors);
-        return groups;
+        var selection = MetricSelection.From(["host.cpu.percent", "container.jellyfin.*", "container.*.net.rx"]);
+        Assert.True(selection.Matches("host.cpu.percent"));
+        Assert.False(selection.Matches("host.net.br0.rx"));
+        Assert.True(selection.Matches("container.jellyfin.file.read"));
+        Assert.True(selection.Matches("container.immich.net.rx"));
+        Assert.False(selection.Matches("container.immich.cpu.percent"));
+        Assert.True(MetricSelection.From([]).Matches("container.anything.cpu.percent")); // none given: everything
     }
 
     [Fact]
-    public void Numbered_groups_select_exact_combinations()
+    public void Queries_that_cant_match_are_skipped()
     {
-        var groups = Groups([], [], [
-            new MetricGroupQuery { Target = ["host"], Metric = ["net.rx"] },
-            new MetricGroupQuery { Target = ["container.jellyfin"] },
-        ]);
-
-        Assert.True(groups.Any(g => g.Matches("host", "net.rx")));
-        Assert.False(groups.Any(g => g.Matches("host", "cpu.percent")));
-        Assert.True(groups.Any(g => g.Matches("container.jellyfin", "cpu.percent")));
-        Assert.False(groups.Any(g => g.Matches("container.immich", "net.rx")));
+        Assert.False(MetricSelection.From(["container.*"]).CanMatchHost);
+        Assert.True(MetricSelection.From(["*.cpu.percent"]).CanMatchHost);
+        Assert.Empty(MetricSelection.From(["host.*"]).ContainerMetrics);
+        Assert.Equal(["cpu.percent"], MetricSelection.From(["container.*.cpu.percent"]).ContainerMetrics);
+        Assert.Equal(6, MetricSelection.From(["container.jellyfin.*"]).ContainerMetrics.Count);
+        Assert.Equal(6, MetricSelection.From(["container.*.net.*"]).ContainerMetrics.Count); // * spans dots: only a shortcut, SQL filters exactly
     }
 
-    [Fact]
-    public void Container_targets_become_name_patterns()
-    {
-        Assert.Null(Groups([], [])[0].ContainerNames);                          // nothing selected: all
-        Assert.Null(Groups(["container.*"], [])[0].ContainerNames);
-        Assert.Empty(Groups(["host"], [])[0].ContainerNames!);                  // only the host
-        Assert.Equal("jelly*", Assert.Single(Groups(["container.jelly*"], [])[0].ContainerNames!).Text);
-        Assert.True(Groups(["host"], [])[0].WantsHost);
-        Assert.False(Groups(["container.host"], [])[0].WantsHost);              // a container called host
-    }
-
-    [Fact]
-    public void Targets_must_be_host_or_a_container()
-    {
-        var errors = new Dictionary<string, string[]>();
-        MetricGroup.From(["jellyfin"], [], null, errors);
-        Assert.Contains("'jellyfin' isn't a target: use host or container.<name>", errors["target"]);
-    }
+    [Theory]
+    [InlineData("cpu.percent", "percent")]
+    [InlineData("disk.disk1.busy", "percent")]
+    [InlineData("cpu.iowait", "percent")]
+    [InlineData("memory.used", "bytes")]
+    [InlineData("net.br0.rx", "bytesPerSecond")]
+    [InlineData("file.write", "bytesPerSecond")]
+    [InlineData("temp.coretemp.package_id_0", "celsius")]
+    [InlineData("fan.it8622.fan2", "rpm")]
+    [InlineData("power.package-0", "watts")]
+    [InlineData("load.1", "number")]
+    public void Units_come_from_the_metric_family(string metric, string unit) => Assert.Equal(unit, MetricNames.Unit(metric));
 
     [Fact]
     public void Live_values_contain_exactly_the_selection()
@@ -115,15 +132,15 @@ public class MetricSelectionTests
             new() { ContainerName = "stopped", Status = "exited", CpuPercent = 0 },
         };
 
-        var message = LiveMetrics.Select(host, containers, Groups([], [], [
-            new MetricGroupQuery { Target = ["host"], Metric = ["cpu.percent"] },
-            new MetricGroupQuery { Target = ["container.*"], Metric = ["net.rx", "file.read"] },
-        ]));
+        var message = LiveMetrics.Select(host, containers,
+            MetricSelection.From(["host.cpu.percent", "container.*.net.rx", "container.*.file.read"]));
 
         Assert.Equal(EngineHarness.Start, message.Time);
-        Assert.Equal(new Dictionary<string, double> { ["cpu.percent"] = 23 }, message.Targets["host"]);
-        Assert.Equal(new Dictionary<string, double> { ["net.rx"] = 512 }, message.Targets["container.jellyfin"]); // no file I/O value: left out
-        Assert.False(message.Targets.ContainsKey("container.stopped"));
+        Assert.Equal(new Dictionary<string, double>
+        {
+            ["host.cpu.percent"] = 23,
+            ["container.jellyfin.net.rx"] = 512, // no file I/O value: left out; the stopped container has none
+        }, message.Values);
     }
 }
 
@@ -133,41 +150,41 @@ public class EventSelectionTests
         new(1, source, @event, key, EngineHarness.Start, severity, "m", default,
             withState ? new StateDto { Plugin = "docker", Event = @event, Message = "m" } : null);
 
-    private static List<EventGroup> Groups(string[]? source = null, bool? state = null, string[]? severity = null,
-        List<EventGroupQuery>? match = null)
+    private static EventFilter Filter(string[]? source = null, bool? state = null, string[]? severity = null)
     {
         var errors = new Dictionary<string, string[]>();
-        var groups = EventGroup.From(source ?? [], [], state, [], severity ?? [], match, errors);
+        var filter = EventFilter.From(source ?? [], [], state, [], severity ?? [], errors);
         Assert.Empty(errors);
-        return groups;
+        return filter;
     }
 
     [Fact]
     public void Sources_have_a_type_and_a_name()
     {
-        var plugins = Groups(source: ["plugin.*"]);
-        Assert.Contains(plugins, g => g.Matches(Item("plugin.docker", "crashed", "jellyfin", "warning")));
-        Assert.DoesNotContain(plugins, g => g.Matches(Item("docker.docker", "die", "jellyfin", null)));
+        var plugins = Filter(source: ["plugin.*"]);
+        Assert.True(plugins.Matches(Item("plugin.docker", "crashed", "jellyfin", "warning")));
+        Assert.False(plugins.Matches(Item("docker.docker", "die", "jellyfin", null)));
 
-        Assert.Null(plugins[0].Plugins);                                        // all plugins
-        Assert.Empty(Groups(source: ["docker.docker"])[0].Plugins!);            // none stored
-        Assert.Equal("backrest", Assert.Single(Groups(source: ["plugin.backrest"])[0].Plugins!).Text);
+        Assert.Equal("*", Assert.Single(plugins.Plugins!).Text);               // all plugins
+        Assert.Null(Filter(source: ["*"]).Plugins);                            // all plugins too
+        Assert.Empty(Filter(source: ["docker.docker"]).Plugins!);              // none stored
+        Assert.Equal("backrest", Assert.Single(Filter(source: ["plugin.backrest", "docker.docker"]).Plugins!).Text);
     }
 
     [Fact]
     public void State_and_severity_filter()
     {
-        var problems = Groups(state: true, severity: ["critical"]);
-        Assert.Contains(problems, g => g.Matches(Item("plugin.docker", "down", "jellyfin", "critical", withState: true)));
-        Assert.DoesNotContain(problems, g => g.Matches(Item("plugin.docker", "down", "jellyfin", "critical")));
-        Assert.DoesNotContain(problems, g => g.Matches(Item("plugin.docker", "crashed", "jellyfin", "warning", withState: true)));
+        var problems = Filter(state: true, severity: ["critical"]);
+        Assert.True(problems.Matches(Item("plugin.docker", "down", "jellyfin", "critical", withState: true)));
+        Assert.False(problems.Matches(Item("plugin.docker", "down", "jellyfin", "critical")));
+        Assert.False(problems.Matches(Item("plugin.docker", "crashed", "jellyfin", "warning", withState: true)));
     }
 
     [Fact]
     public void Unknown_severities_are_refused()
     {
         var errors = new Dictionary<string, string[]>();
-        EventGroup.From([], [], null, [], ["loud", "2"], null, errors);
+        EventFilter.From([], [], null, [], ["loud", "2"], errors);
         Assert.Contains("'2' isn't a severity: use debug, info, warning or critical", errors["severity"]);
     }
 }

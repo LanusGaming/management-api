@@ -74,6 +74,18 @@ public class ContainersController(DockerClient docker) : ControllerBase
     private async Task<DockerInspect?> InspectAsync(string idOrName, CancellationToken cancellationToken) =>
         await GetAsync<DockerInspect>($"/containers/{Uri.EscapeDataString(idOrName)}/json", cancellationToken);
 
+    // The names of all containers Docker knows, stopped ones too (also for /api/metrics/available)
+    public static async Task<List<string>> NamesAsync(DockerClient docker, CancellationToken cancellationToken)
+    {
+        using var response = await docker.Http.GetAsync("/containers/json?all=true", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var items = await JsonSerializer.DeserializeAsync<List<DockerNames>>(body, cancellationToken: cancellationToken) ?? [];
+        return items.Select(i => i.Names.FirstOrDefault()?.TrimStart('/')).OfType<string>().ToList();
+    }
+
+    private sealed record DockerNames([property: JsonPropertyName("Names")] List<string> Names);
+
     // null when Docker says 404 (the container doesn't exist, or was removed meanwhile)
     private async Task<T?> GetAsync<T>(string path, CancellationToken cancellationToken)
     {

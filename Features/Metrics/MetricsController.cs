@@ -1,5 +1,6 @@
 using Management.Api.Data;
 using Management.Api.DTOs;
+using Management.Api.Features.Containers;
 using Management.Api.Features.Shared;
 using Management.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -15,18 +16,38 @@ public class MetricsController(
     AppDbContext db,
     Broadcaster<HostSummary> host,
     Broadcaster<List<ContainerSummary>> containers,
+    DockerClient docker,
     TimeProvider time) : ControllerBase
 {
     private static readonly TimeSpan DefaultRange = TimeSpan.FromHours(1);
 
-    // History: ?target=host&metric=cpu.percent&range=24h&step=5m
+    public sealed record AvailableMetric(string Metric, string Unit);
+
+    // Every series that exists now, with its unit: the host's metrics and those of every container
+    // Docker knows
+    [HttpGet("available")]
+    public async Task<ListResponse<AvailableMetric>> Available([FromQuery] string[] metric, CancellationToken cancellationToken)
+    {
+        var selection = MetricSelection.From(metric);
+        var names = new List<(string Full, string Metric)>();
+        foreach (var name in host.Latest?.Metrics.Keys.Order(StringComparer.Ordinal) ?? Enumerable.Empty<string>())
+            names.Add((MetricNames.Host(name), name));
+        foreach (var container in (await ContainersController.NamesAsync(docker, cancellationToken)).Order(StringComparer.Ordinal))
+            foreach (var name in MetricNames.ContainerColumns.Keys)
+                names.Add((MetricNames.Container(container, name), name));
+
+        return new ListResponse<AvailableMetric>(
+            [.. names.Where(n => selection.Matches(n.Full)).Select(n => new AvailableMetric(n.Full, MetricNames.Unit(n.Metric)))], null);
+    }
+
+    // History: ?metric=host.cpu.percent&metric=container.jellyfin.*&range=24h&step=5m
     [HttpGet]
     public async Task<IActionResult> History(
-        [FromQuery] string[] target, [FromQuery] string[] metric, [FromQuery(Name = "match")] List<MetricGroupQuery>? match,
+        [FromQuery] string[] metric,
         [FromQuery] string? range, [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] string? step)
     {
         var errors = new Dictionary<string, string[]>();
-        var groups = MetricGroup.From(target, metric, match, errors);
+        var selection = MetricSelection.From(metric);
         var now = time.GetUtcNow();
         var window = TimeWindow.Parse(range, from, to, DefaultRange, now, out var windowError);
         if (windowError is not null)
@@ -41,30 +62,21 @@ public class MetricsController(
         if (errors.Count > 0)
             return Problems.InvalidInput("Some parameters are invalid", errors).ToResult();
 
-        return Ok(await MetricHistory.QueryAsync(db, groups, window!.Value.From, window.Value.To, width, now));
+        return Ok(await MetricHistory.QueryAsync(db, selection, window!.Value.From, window.Value.To, width, now));
     }
 
     // Live: every second the current values of the selection; the first message right away
     [HttpGet("stream")]
-    public async Task Stream(
-        [FromQuery] string[] target, [FromQuery] string[] metric, [FromQuery(Name = "match")] List<MetricGroupQuery>? match,
-        CancellationToken cancellationToken)
+    public async Task Stream([FromQuery] string[] metric, CancellationToken cancellationToken)
     {
-        var errors = new Dictionary<string, string[]>();
-        var groups = MetricGroup.From(target, metric, match, errors);
-        if (errors.Count > 0)
-        {
-            await Problems.InvalidInput("Some parameters are invalid", errors).ToResult().ExecuteResultAsync(ControllerContext);
-            return;
-        }
-
+        var selection = MetricSelection.From(metric);
         await Sse.StartAsync(Response, cancellationToken);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), time);
         try
         {
             do
             {
-                await Sse.WriteAsync(Response, "metrics", LiveMetrics.Select(host.Latest, containers.Latest, groups), cancellationToken);
+                await Sse.WriteAsync(Response, "metrics", LiveMetrics.Select(host.Latest, containers.Latest, selection), cancellationToken);
             } while (await timer.WaitForNextTickAsync(cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -74,40 +86,36 @@ public class MetricsController(
     }
 }
 
-// The current values, from the collectors' latest samples
+// The current values, from the collectors' latest samples, by full name
 public static class LiveMetrics
 {
-    public sealed record Message(DateTimeOffset? Time, Dictionary<string, Dictionary<string, double>> Targets);
+    public sealed record Message(DateTimeOffset? Time, Dictionary<string, double> Values);
 
-    public static Message Select(HostSummary? host, List<ContainerSummary>? containers, List<MetricGroup> groups)
+    public static Message Select(HostSummary? host, List<ContainerSummary>? containers, MetricSelection selection)
     {
-        var targets = new Dictionary<string, Dictionary<string, double>>();
+        var values = new Dictionary<string, double>();
 
-        void Add(string target, string metric, double? value)
+        void Add(string name, double? value)
         {
-            if (value is not { } number || !groups.Any(g => g.Matches(target, metric)))
-                return;
-            if (!targets.TryGetValue(target, out var metrics))
-                targets[target] = metrics = [];
-            metrics[metric] = number;
+            if (value is { } number && selection.Matches(name))
+                values[name] = number;
         }
 
         foreach (var (metric, value) in host?.Metrics ?? [])
-            Add(MetricGroup.HostTarget, metric, value);
+            Add(MetricNames.Host(metric), value);
 
         foreach (var c in containers?.Where(c => c.Status == "running") ?? [])
         {
-            var target = MetricGroup.ContainerTarget(c.ContainerName);
-            Add(target, "cpu.percent", c.CpuPercent);
-            Add(target, "memory.used", c.MemoryBytes);
-            Add(target, "net.rx", c.NetworkRxBytesPerSecond);
-            Add(target, "net.tx", c.NetworkTxBytesPerSecond);
-            Add(target, "file.read", c.FileReadBytesPerSecond);
-            Add(target, "file.write", c.FileWriteBytesPerSecond);
+            Add(MetricNames.Container(c.ContainerName, "cpu.percent"), c.CpuPercent);
+            Add(MetricNames.Container(c.ContainerName, "memory.used"), c.MemoryBytes);
+            Add(MetricNames.Container(c.ContainerName, "net.rx"), c.NetworkRxBytesPerSecond);
+            Add(MetricNames.Container(c.ContainerName, "net.tx"), c.NetworkTxBytesPerSecond);
+            Add(MetricNames.Container(c.ContainerName, "file.read"), c.FileReadBytesPerSecond);
+            Add(MetricNames.Container(c.ContainerName, "file.write"), c.FileWriteBytesPerSecond);
         }
 
         var times = new[] { host?.RecordedAt, containers?.FirstOrDefault()?.RecordedAt }.OfType<DateTime>().ToList();
         DateTimeOffset? newest = times.Count > 0 ? new DateTimeOffset(DateTime.SpecifyKind(times.Max(), DateTimeKind.Utc)) : null;
-        return new Message(newest, targets);
+        return new Message(newest, values);
     }
 }
