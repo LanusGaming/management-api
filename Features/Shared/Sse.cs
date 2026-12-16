@@ -9,12 +9,15 @@ public static class Sse
 
     public static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(15);
 
-    // Headers, sent right away so the client knows the stream is open
+    // Headers, sent right away so the client knows the stream is open. The comment line after them matters:
+    // the nginx proxies in front hold the headers back until the first bytes of the body, which on a quiet
+    // events stream would be the first ping, 15 s later.
     public static async Task StartAsync(HttpResponse response, CancellationToken cancellationToken)
     {
         response.Headers.ContentType = "text/event-stream";
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no"; // tells nginx not to buffer
+        await response.WriteAsync(": connected\n\n", cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }
 

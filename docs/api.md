@@ -289,8 +289,10 @@ WIP: `GET/PUT /user/layouts/{scope}/{platform}`: your widget layout of `overview
 
 `/metrics/stream` and `/events/stream` are Server-Sent Events, read with the browser's own
 `EventSource`: it sends the session cookie and reconnects by itself. When the session has ended, a
-stream answers `401`, and `EventSource` stops instead of retrying. A comment line (`: ping`) every
-15 s keeps idle connections open through proxies. Nothing is replayed after a reconnect.
+stream answers `401`, and `EventSource` stops instead of retrying. A comment line (`: connected`)
+right after the headers gets them through the proxies at once, so `EventSource` reports the stream as
+open immediately; another (`: ping`) every 15 s keeps idle connections open. Nothing is replayed after
+a reconnect.
 
 **In the dashboard**, each widget declares exactly what it needs (e.g. `{ target: "container.jellyfin",
 metric: "net.rx" }`). A stream manager turns each wish into one `match[n]` group and keeps **one
