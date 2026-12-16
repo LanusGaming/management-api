@@ -1,0 +1,357 @@
+# Management API: design (draft)
+
+Status: **draft for review** (2026-12-16). Describes the API the new dashboard is built on. The
+choices follow published guidelines (section 10); where those disagree, the reason for the pick is
+given.
+
+All paths are relative to `/api`.
+
+## 1. All endpoints
+
+**Now** = needed for the first dashboard pages (login, frame, Overview). **WIP** = sketched so the
+structure has room for it; designed for real when its page is built. **Kept** = exists today and
+keeps working unchanged until its page is redesigned.
+
+| Endpoint | Status | Purpose | Section |
+|---|---|---|---|
+| `POST /user/login` | Now | log in: creates a session, sets the cookie | 3 |
+| `POST /user/logout` | Now | log out: ends the session, deletes the cookie | 3 |
+| `GET /user` | Now | yourself: id, name, role | 3 |
+| `PATCH /user` | WIP | change your name or password | 3 |
+| `GET /user/sessions` | WIP | your active sessions | 3 |
+| `GET /users`, `POST /users` | WIP | admin: list, create users | 3 |
+| `GET /users/{id}`, `PATCH /users/{id}`, `DELETE /users/{id}` | WIP | admin: one user | 3 |
+| `GET /users/sessions`, `GET /users/{id}/sessions` | WIP | admin: active sessions | 3 |
+| `GET /containers` | Now | all containers: name, stack, image, state, health (no numbers) | 4 |
+| `GET /containers/{name}` | Now | one container, with the details for its info card | 4 |
+| `POST /containers/{name}/start`, `/stop`, `/restart` | WIP | admin: container actions | 4 |
+| `GET /containers/{name}/logs` | WIP | log lines, and live | 4 |
+| `GET /metrics` | Now | metric history of the host and containers | 5 |
+| `GET /metrics/stream` | Now | metric values, live, every second | 5 |
+| `GET /metrics/series` | WIP | which metrics exist for which target (for widget settings) | 5 |
+| `GET /events` | Now | events, newest first | 6 |
+| `GET /events/stream` | Now | events live, including problem and container changes | 6 |
+| `GET /events/{id}` | WIP | one event, for the detail page | 6 |
+| `GET /events/counts` | WIP | events per time bucket, for Insights | 6 |
+| `GET /states?open=true` | Now | current problems | 6 |
+| `GET /states` (closed ones), `GET /states/{id}`, `POST /states/{id}/end` | WIP | problem history, detail, ending by hand | 6 |
+| `GET /notifications`, `POST /notifications/test` | Kept, WIP | sent pushes and emails; test send | 7 |
+| `GET /plugins`, `POST /plugins/reload`, `POST /plugins/{plugin}/test/{source}/{output}` | Kept, WIP | admin: plugin status, reload, dry runs | 7 |
+| `GET/PUT /user/layouts/{scope}/{platform}` | WIP | your widget layouts | 7 |
+| `POST /hooks/{plugin}/{source}/{output}` | Kept | webhooks for apps (Backrest uses it); own token, not the session | 7 |
+
+Metric values come only from `/metrics` and `/metrics/stream`. `/containers` describes containers;
+it has no numbers.
+
+## 2. Conventions
+
+**Paths**
+- Things are **plural nouns**, one item is addressed by its ID in the path: `/containers`,
+  `/containers/jellyfin`.
+- Nest only what **belongs to its parent** (`/users/{id}/sessions`), at most two levels deep.
+- Lowercase; several words are joined with hyphens.
+- **Actions** that aren't reading, creating, changing or deleting are `POST` to a verb under the
+  thing: `/containers/jellyfin/restart`, `/user/login` (the style of Docker and Gitea).
+
+**Methods** express the intent on the same path: `GET` reads, `POST` creates (or runs an action),
+`PATCH` changes some fields, `DELETE` removes. `GET` never has a body; everything that selects or
+refines goes into query parameters.
+
+**Query parameters**
+- camelCase, the same names as the JSON fields.
+- Several values: repeat the parameter (`?key=jellyfin&key=immich`).
+- **Several combinations at once**: plain parameters are one group, and all of them must match
+  (`?source=plugin.docker&key=jellyfin`). To ask for several groups at once, number them; a result
+  matches if any group matches: `?match[0].target=host&match[0].metric=net.rx&match[1].target=container.jellyfin`.
+  ASP.NET reads this form natively, and every value is its own URL-encoded parameter, so values may
+  contain any character.
+- **Time windows**: either `range` (`90m`, `24h`, `7d`, ending now or at `to`) or `from` and `to`
+  (RFC 3339). Never both `range` and `from`. Endpoints that cover a period have a **default window**
+  (stated with each), so a request without one never returns the whole history. Where results are
+  grouped into time buckets, `step` sets the bucket width (`1m`, `1h`).
+
+**JSON**
+- camelCase names. Times are RFC 3339 in UTC (`2026-12-16T10:24:48Z`).
+- Units are in the metric or field name, never guessed: `…Bytes`, `…Seconds`, `cpu.percent`.
+- Enums are lowercase text: `running`, `critical`.
+
+**Lists** are an object, never a bare array, newest first:
+
+```json
+{ "items": [ … ], "next": "eyJpZCI6MTI1MH0" }
+```
+
+`next` is an opaque cursor: pass it back as `?after=…` for the following page. On the last page it
+is left out. `limit` sets the page size (default 100, at most 1000). Small, fixed sets (the
+containers) have no paging.
+
+**Errors** follow RFC 9457 ("Problem Details"), media type `application/problem+json`:
+
+```json
+{
+  "type": "/problems/not-found",
+  "title": "Not found",
+  "status": 404,
+  "detail": "There is no container named jellyfn",
+  "container": "jellyfn",
+  "traceId": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+}
+```
+
+- `type` names the kind of error; `title` describes that kind; `detail` explains this occurrence in a
+  sentence that can be shown to the user as is.
+- **Extra data are named fields**, fixed per `type` (above: `container`); section 9 lists them.
+- `traceId` is in every error: the ID of the request in the server log.
+
+## 3. Users and sessions
+
+The auth API is merged into this one. A login is a **session**: a random ID in a cookie, with a row
+in the database. There are no tokens in the browser and nothing to refresh.
+
+**Now**
+
+| Endpoint | |
+|---|---|
+| `POST /user/login` | Body `{ "username", "password" }`. Creates a session and sets the cookie: `204`, or `401`. The only endpoint (besides `/hooks`) that works without a session |
+| `POST /user/logout` | Ends the current session and deletes the cookie: `204` |
+| `GET /user` | `{ "id", "name", "role" }`, or `401` when not logged in |
+
+**WIP**
+
+| Endpoint | |
+|---|---|
+| `PATCH /user` | your `name`, or your `password` (only together with `currentPassword`); not your role |
+| `GET /user/sessions` | your active sessions (created, last used, device) |
+| `GET /users`, `POST /users` | admin: all users; create one (`name`, `password`, `role`) |
+| `GET /users/{id}`, `PATCH /users/{id}`, `DELETE /users/{id}` | admin: one user. The last admin can't be deleted or lose the role (`409`) |
+| `GET /users/sessions`, `GET /users/{id}/sessions` | admin: all active sessions; one user's. User IDs are numbers, so `sessions` can't be mistaken for one |
+
+**Roles**: `admin` and `viewer` (WIP: what a viewer may not do). Until then every user is an admin.
+
+**The cookie** `session`: `HttpOnly` (scripts can't read it), `Secure` (HTTPS only),
+`SameSite=Strict`, `Path=/api` (not sent with pages and static files). The browser sends it with
+every API request and every stream by itself.
+
+**Lifetime**: a session ends after **7 days without use** or **30 days after login**, whichever
+comes first. Every request counts as use; "last used" is written at most once a minute.
+
+**Storage**: table `Users` (`Id`, `Name`, `PasswordHash` (bcrypt), `Role`, `CreatedAt`) and table
+`Sessions` (`Id` = SHA-256 of the cookie value, `UserId`, `CreatedAt`, `LastUsedAt`, `UserAgent`).
+Only the hash is stored, so a copy of the database can't be used to log in. Valid sessions are cached
+in memory; logging out removes them from the cache too.
+
+**Protection against other sites** (CSRF): requests that change something (`POST`, `PATCH`,
+`DELETE`) must carry an `Origin` header naming the dashboard's own address; otherwise `403`.
+`SameSite=Strict` alone isn't enough, because every `*.patrick-dev.net` service counts as the same
+"site".
+
+**Login attempts** are limited to 10 per minute per address (`429`). fail2ban also bans after five
+`401`s in 10 minutes, except for the LAN and Tailscale.
+
+## 4. Containers
+
+What containers exist and what state they're in. **No metric values**: those come from section 5.
+
+```
+GET /containers
+{ "items": [ {
+    "name": "jellyfin",
+    "stack": "media",                 // compose project; null for containers outside compose
+    "image": "jellyfin/jellyfin:10.11.4",
+    "state": "running",               // Docker's: created, running, restarting, paused, exited, removing, dead
+    "health": "healthy",              // healthy, unhealthy, starting, or null (no healthcheck)
+    "startedAt": "…"
+} ] }
+```
+
+All containers, stopped ones too; no paging (a server has a few dozen). Stacks have no endpoint of
+their own: the dashboard groups by `stack`.
+
+```
+GET /containers/{name}
+```
+
+The same fields plus the details for the info card: `id`, `createdAt`, `imageId`, `restartPolicy`,
+`ports`, `networks`, `mounts`, `labels`. WIP: `updateAvailable`.
+
+**Live**: `/events/stream` sends an event with `source=docker.docker` whenever a container changes;
+the dashboard then reloads that container (section 6).
+
+**WIP** (admin): `POST /containers/{name}/start`, `…/stop`, `…/restart`;
+`GET /containers/{name}/logs?tail=200`, plus a live variant.
+
+## 5. Metrics
+
+All numbers about the host and the containers. A **target** is `host` or `container.<name>`
+(`container.jellyfin`), the same `<type>.<name>` form as event sources; so a container may even be
+called `host`. As a filter, `container.*` stands for every container. A **metric** is one measured
+value of a target.
+
+**Host metrics**: `cpu.percent`, `cpu.iowait` (%, 100 = one full core, like `docker stats`),
+`load.1`, `memory.used`, `memory.total` (bytes), `net.<interface>.rx` / `.tx` (bytes/s),
+`disk.<name>.read` / `.write` (bytes/s), `disk.<name>.busy` (%), `temp.<chip>.<label>` (°C),
+`fan.<chip>.<fan>` (RPM), `power.<zone>` (W).
+
+**Container metrics**: `cpu.percent`, `memory.used` (bytes), `net.rx`, `net.tx`, `file.read`,
+`file.write` (bytes/s).
+
+Both endpoints take the same selection: `target` and `metric`, repeatable, or numbered `match[n]`
+groups (section 2). Without `target`: the host and all containers; without `metric`: every metric of
+each target.
+
+### History
+
+```
+GET /metrics?target=host&metric=cpu.percent&range=24h&step=5m
+{
+  "from": "…", "to": "…", "step": "5m",
+  "series": [
+    { "target": "host", "metric": "cpu.percent", "points": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …] }
+  ]
+}
+```
+
+- **Window**: default `range=1h`.
+- `step` (optional): the bucket width. Without it, the finest the data has for that window: 1 s for
+  the last day, then 1 min (30 days), 5 min (a year), 15 min. Too fine for the window is widened to
+  the finest available; the response says which `step` was used.
+- Each point is `[time, average, min, max]`, a list rather than an object: a day at 1 s is 86,400
+  points per series.
+
+### Live
+
+```
+GET /metrics/stream?match[0].target=host&match[0].metric=cpu.percent&match[1].target=container.jellyfin&match[1].metric=net.rx
+```
+
+Every second one message: `event: metrics`,
+`data: { "time", "targets": { "host": { "cpu.percent": 23.1 }, "container.jellyfin": { "net.rx": 51200 } } }`.
+The first message comes right after connecting, so this is also how a widget gets a current value.
+
+**WIP**: `GET /metrics/series`: which metrics exist for which target (disk, network and sensor names
+depend on the machine), for choosing them in widget settings.
+
+## 6. Events and problems
+
+An **event** is something that happened. A **problem** (internally a *state*) is a condition that
+lasts, opened and ended by events, e.g. "jellyfin is down".
+
+Every event has the same shape:
+
+| Field | |
+|---|---|
+| `id` | stored events only |
+| `source` | where it comes from, as `<type>.<name>`: `plugin.<plugin>` for a plugin's events (`plugin.docker`, `plugin.backrest`; the API's own are `plugin.plugins`), `docker.docker` for Docker reporting that a container changed (created, started, stopped, removed, paused, renamed, health changed; not healthcheck runs) |
+| `event` | its name; for `docker.docker`, Docker's action (`start`, `die`, `destroy`, …) |
+| `key` | what it is about; for `docker.docker` and `plugin.docker`, the container name |
+| `time`, `severity`, `message`, `data` | |
+| `state` | the problem it opened, repeated or ended, or `null`. A problem ending is an event too, with `state.endedAt` set |
+
+**Filters** (the same on all three endpoints): `source` (`*` stands for any name:
+`source=plugin.*`), `event`, `state` (`true`: only events linked to a problem; `false`: only
+others), `key`, `severity`. Numbered `match[n]` groups for several combinations (section 2).
+
+| Endpoint | |
+|---|---|
+| `GET /events` | stored events (plugin events; `docker.docker` events are only live). Window: default `range=24h`. Paged |
+| `GET /events/stream` | everything as it happens: `event: event`, `data`: one event |
+| `GET /states?open=true` | current problems, newest first; filters `source`, `event`, `key`, `severity`. No window: open means now |
+
+**WIP**: `GET /events/{id}`; `GET /events/counts?step=1h` (events per bucket, for Insights);
+`GET /states` for closed problems (with a window), `GET /states/{id}` (with its events and
+notifications), `POST /states/{id}/end`.
+
+## 7. Kept from the current API, and later additions
+
+These keep working as they are today, with the conventions of section 2 applied when their pages are
+redesigned:
+
+- `GET /notifications`, `POST /notifications/test?channel=ntfy|email`: sent pushes and emails; test
+  send.
+- `GET /plugins`, `POST /plugins/reload`, `POST /plugins/{plugin}/test/{source}/{output}`: admin.
+- `POST /hooks/{plugin}/{source}/{output}`: webhooks for apps, with their own token.
+
+WIP: `GET/PUT /user/layouts/{scope}/{platform}`: your widget layout of `overview`, `container`,
+`stack`, … for `desktop` or `phone`.
+
+## 8. Streams in general
+
+`/metrics/stream` and `/events/stream` are Server-Sent Events, read with the browser's own
+`EventSource`: it sends the session cookie and reconnects by itself. When the session has ended, a
+stream answers `401`, and `EventSource` stops instead of retrying. A comment line (`: ping`) every
+15 s keeps idle connections open through proxies. Nothing is replayed after a reconnect.
+
+**In the dashboard**, each widget declares exactly what it needs (e.g. `{ target: "container.jellyfin",
+metric: "net.rx" }`). A stream manager turns each wish into one `match[n]` group and keeps **one
+connection per stream**, so a page holds at most two: browsers allow only 6 connections per server
+over HTTP/1.1, which the Vite dev server uses, and an open stream occupies one for as long as it
+runs. When the combined set changes, the manager reopens the stream, waiting a moment so that several
+changes cause one reconnect.
+
+What arrives goes into TanStack Query's cache:
+- metric values with `setQueryData`, so widgets read them like any other data;
+- `docker.docker` events reload that container's `GET /containers/{name}`;
+- events with a `state` update or reload the problem lists, others the event lists.
+
+After a reconnect, lists reload once. The manager closes the streams while the browser tab is
+hidden.
+
+## 9. Error types
+
+| `type` | Status | Extra fields |
+|---|---|---|
+| `/problems/invalid-input` | 400 | `errors`: field name → list of messages, e.g. `{ "range": ["Invalid range '7x', …"] }` |
+| `/problems/not-logged-in` | 401 | |
+| `/problems/forbidden` | 403 | |
+| `/problems/not-found` | 404 | the identifying field, e.g. `container`, `user`, `state` |
+| `/problems/conflict` | 409 | depends on the case, e.g. `user` for the last admin |
+| `/problems/too-many-requests` | 429 | `retryAfterSeconds` (also as the `Retry-After` header) |
+| `/problems/server-error` | 500 | none: details only in the server log, found by `traceId` |
+
+The `type` values are names, not pages to open (as Zalando recommends). Status codes: `400` invalid
+input, `401` not logged in, `403` not allowed, `404` not found, `409` conflicts with the current
+state, `429` too many requests.
+
+## 10. Sources
+
+| Choice | Based on |
+|---|---|
+| Plural nouns, IDs in the path, filters in the query, no body on GET | Google AIP-121, 122, 132; Azure guidelines; Docker, Grafana |
+| Nest only what belongs to its parent, shallow | Zalando ("only if it cannot exist without its parent", at most 3 levels) |
+| Actions as `POST /thing/{id}/verb` | Docker Engine API, Gitea. Google and Azure use `…/{id}:verb` instead |
+| `/user` for yourself, `/users` for everyone, one path per thing with the method as intent | Gitea, GitHub |
+| Lists as an object with a cursor, left out on the last page, paging from the start | Google AIP-158, Azure (`nextLink`), Zalando (`items`, `next`) |
+| Errors as Problem Details with named extension fields | RFC 9457, Zalando; ASP.NET Core supports it natively |
+| `from`/`to`/`step`, series as `[time, value]` lists | Prometheus HTTP API (`query_range`) |
+| camelCase query parameters | Google, Azure (Zalando uses snake_case) |
+| Numbered groups `match[n].field` for several filter combinations | ASP.NET model binding (the same form Rails and the `qs` library use) |
+| Streams next to the endpoint they mirror; one connection per stream in the browser | MDN `EventSource` (6 connections per server over HTTP/1.1) |
+| Reload what changed instead of rebuilding state from events | TanStack Query maintainer's recommendation (invalidation); Kubernetes "list, then watch" |
+| No tokens in URLs | OWASP REST Security Cheat Sheet |
+| Session cookie for a single app with its own backend | Framework defaults (ASP.NET, Rails, Django); IETF "OAuth 2.0 for Browser-Based Applications" (keep tokens out of the browser) |
+
+## 11. Code layout
+
+One folder per area, each with its controller(s) and response types:
+
+```
+Features/
+  Users/          login, logout, /user, /users, sessions, the cookie handler, the Origin check
+  Containers/     GET /containers…, actions, logs, the docker.docker events
+  Metrics/        GET /metrics, /metrics/stream, the collectors
+  Events/         events, states, /events/stream
+  Notifications/
+  Plugins/        /plugins (the plugin engine itself stays in Plugins/)
+  Hooks/
+Data/             AppDbContext, migrations
+```
+
+## 12. Migration
+
+1. **Users and sessions** in this API: tables, cookie handling, the Now endpoints of section 3. For a
+   short time the old access tokens are still accepted, so nothing breaks while the rest changes.
+2. **Copy the accounts** from `auth_database` (names, password hashes; both become `admin`).
+3. **The other Now endpoints** (sections 4 to 6). The old ones they replace are removed in the same
+   step: the old dashboard stops working here, and the new one goes live with the pages built so far.
+4. **Remove** the `auth_api` and `auth_database` containers, their secrets in `.env`, and the old
+   token support.
