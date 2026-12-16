@@ -6,10 +6,13 @@ using Management.Api.Plugins.Runtime;
 using Management.Api.Plugins.Sources;
 using Management.Api.Plugins.Storage;
 using Management.Api.Services;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using System.Threading.RateLimiting;
+using Management.Api.Features.Shared;
+using Management.Api.Features.Users;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -50,37 +53,53 @@ builder.Services.AddSingleton<IEventSubscriber>(services => services.GetRequired
 builder.Services.AddHostedService(services => services.GetRequiredService<NotificationService>());
 builder.Services.AddHostedService(services => services.GetRequiredService<PluginHost>());
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+// Logins: sessions in a cookie (docs/api.md, section 3)
+builder.Services.AddSingleton<SessionService>();
+builder.Services.AddHostedService<SessionCleanup>();
+builder.Services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthenticationHandler.SchemeName, null);
+builder.Services.AddAuthorization();
+
+// Errors as RFC 9457 problem details (docs/api.md, section 2)
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = Problems.Complete);
+
+// The browser's address, not the proxies': requests pass SWAG and the dashboard's nginx, which both add
+// it to X-Forwarded-For. Only addresses from Docker's networks are trusted to have set that header.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    options.ForwardLimit = 2;
+    options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
+});
+
+// At most 10 login attempts per minute and address
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy(UserController.LoginRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    options.OnRejected = async (context, _) =>
     {
-        options.Authority = builder.Configuration["Jwt:Authority"];
-        options.RequireHttpsMetadata = false;
-        options.TokenValidationParameters = new TokenValidationParameters
+        var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait) ? (int)Math.Ceiling(wait.TotalSeconds) : 60;
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.HttpContext.Response.Headers.RetryAfter = retryAfter.ToString();
+        await context.HttpContext.RequestServices.GetRequiredService<IProblemDetailsService>().WriteAsync(new ProblemDetailsContext
         {
-            ValidateIssuer = true,
-            ValidIssuer = builder.Configuration["Jwt:Authority"],
-            ValidateAudience = false,
-            ClockSkew = TimeSpan.Zero
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnMessageReceived = ctx =>
-            {
-                if ((ctx.Request.Path.StartsWithSegments("/api/containers/stream")
-                        || ctx.Request.Path.StartsWithSegments("/api/host/stream")
-                        || ctx.Request.Path.StartsWithSegments("/api/events/stream"))
-                    && ctx.Request.Query.TryGetValue("access_token", out var token))
-                {
-                    ctx.Token = token;
-                }
-                return Task.CompletedTask;
-            }
-        };
-    });
+            HttpContext = context.HttpContext,
+            ProblemDetails = Problems.Create(429, "Too many login attempts; try again in a minute",
+                new Dictionary<string, object?> { ["retryAfterSeconds"] = retryAfter }),
+        });
+    };
+});
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+app.UseExceptionHandler();   // unhandled exceptions become a 500 problem (details only in the log)
+app.UseStatusCodePages();    // empty error answers (e.g. an unknown path) get a problem body
+app.UseMiddleware<OriginCheck>();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 

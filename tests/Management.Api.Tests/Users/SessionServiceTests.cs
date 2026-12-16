@@ -1,0 +1,122 @@
+using Management.Api.Features.Users;
+using Management.Api.Tests.Runtime;
+using Management.Api.Tests.Storage;
+using Microsoft.EntityFrameworkCore;
+
+namespace Management.Api.Tests.Users;
+
+// Against a throwaway TimescaleDB (MGMT_TEST_DB), like the storage tests
+[Collection(DatabaseCollection.Name)]
+public class SessionServiceTests(DatabaseFixture database)
+{
+    private async Task<(SessionService Sessions, ManualTime Time, User User)> StartAsync()
+    {
+        var db = database.NewContext();
+        await db.Database.ExecuteSqlRawAsync("""TRUNCATE "Users", "Sessions" RESTART IDENTITY CASCADE""");
+        var user = new User { Name = "tester", PasswordHash = "unused", Role = Role.Admin, CreatedAt = EngineHarness.Start };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var time = new ManualTime(EngineHarness.Start);
+        return (new SessionService(database.Scopes, time), time, user);
+    }
+
+    private async Task<Session?> Row(string token) =>
+        await database.NewContext().Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == SessionService.Hash(token));
+
+    [DatabaseFact]
+    public async Task A_session_is_valid_until_it_is_ended()
+    {
+        var (sessions, _, user) = await StartAsync();
+
+        var token = await sessions.CreateAsync(user, "Firefox");
+
+        Assert.Equal(new SessionUser(user.Id, "tester", Role.Admin), await sessions.ValidateAsync(token));
+        var row = await Row(token);
+        Assert.NotNull(row);
+        Assert.NotEqual(token, row.Id); // only the hash is stored
+        Assert.Equal("Firefox", row.UserAgent);
+
+        await sessions.EndAsync(token);
+        Assert.Null(await sessions.ValidateAsync(token));
+        Assert.Null(await Row(token));
+    }
+
+    [DatabaseFact]
+    public async Task Unknown_values_are_refused()
+    {
+        var (sessions, _, user) = await StartAsync();
+        await sessions.CreateAsync(user, null);
+
+        Assert.Null(await sessions.ValidateAsync("not-a-session"));
+    }
+
+    [DatabaseFact]
+    public async Task An_unused_session_ends_after_7_days()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        time.Now += TimeSpan.FromDays(7);
+        Assert.NotNull(await sessions.ValidateAsync(token)); // exactly 7 days: still valid, and now used again
+
+        time.Now += TimeSpan.FromDays(7) + TimeSpan.FromSeconds(1);
+        Assert.Null(await sessions.ValidateAsync(token));
+        Assert.Null(await Row(token));
+    }
+
+    [DatabaseFact]
+    public async Task A_used_session_still_ends_30_days_after_login()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        for (var day = 6; day <= 30; day += 6)
+        {
+            time.Now = EngineHarness.Start + TimeSpan.FromDays(day);
+            Assert.NotNull(await sessions.ValidateAsync(token));
+        }
+
+        time.Now = EngineHarness.Start + TimeSpan.FromDays(30) + TimeSpan.FromSeconds(1);
+        Assert.Null(await sessions.ValidateAsync(token));
+    }
+
+    [DatabaseFact]
+    public async Task Last_used_is_written_at_most_once_a_minute()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        time.Now += TimeSpan.FromSeconds(30);
+        await sessions.ValidateAsync(token);
+        Assert.Equal(EngineHarness.Start, (await Row(token))!.LastUsedAt);
+
+        time.Now += TimeSpan.FromSeconds(31);
+        await sessions.ValidateAsync(token);
+        Assert.Equal(time.Now, (await Row(token))!.LastUsedAt);
+    }
+
+    [DatabaseFact]
+    public async Task A_restarted_api_still_knows_the_session()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var token = await sessions.CreateAsync(user, null);
+
+        var afterRestart = new SessionService(database.Scopes, time); // empty cache: reads the database
+        Assert.NotNull(await afterRestart.ValidateAsync(token));
+    }
+
+    [DatabaseFact]
+    public async Task Cleanup_deletes_ended_sessions_only()
+    {
+        var (sessions, time, user) = await StartAsync();
+        var old = await sessions.CreateAsync(user, null);
+        time.Now += TimeSpan.FromDays(8);
+        var recent = await sessions.CreateAsync(user, null);
+
+        await sessions.DeleteExpiredAsync();
+
+        Assert.Null(await Row(old));
+        Assert.NotNull(await Row(recent));
+    }
+}

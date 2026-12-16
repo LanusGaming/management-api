@@ -20,6 +20,13 @@ public sealed class DatabaseFactAttribute : FactAttribute
     }
 }
 
+// One database for all database tests: migrated once, used by one test class at a time
+[CollectionDefinition(Name)]
+public sealed class DatabaseCollection : ICollectionFixture<DatabaseFixture>
+{
+    public const string Name = "Database";
+}
+
 public sealed class DatabaseFixture : IDisposable
 {
     public ServiceProvider? Services { get; }
@@ -54,7 +61,8 @@ public sealed class DatabaseFixture : IDisposable
     public void Dispose() => Services?.Dispose();
 }
 
-public class DatabaseEventStoreTests(DatabaseFixture database) : IClassFixture<DatabaseFixture>
+[Collection(DatabaseCollection.Name)]
+public class DatabaseEventStoreTests(DatabaseFixture database)
 {
     private async Task<(DatabaseEventStore Store, PluginEngine Engine)> StartAsync(ManualTime time, RecordingSink sink)
     {
@@ -75,13 +83,17 @@ public class DatabaseEventStoreTests(DatabaseFixture database) : IClassFixture<D
 
         // The API restarts: everything comes back from the database
         var (store, restarted) = await StartAsync(time, sink);
+        Assert.Single(store.DueChecks("docker", time.Now.AddSeconds(10))); // the die is decided 10 s later
+        time.Now += TimeSpan.FromSeconds(10);
+        await restarted.RunDueChecksAsync();
+
         var crashed = store.OpenState("docker", "crashed", "jellyfin");
         Assert.NotNull(crashed);
         Assert.Equal(Value.Number(1), crashed.Data["exit_code"]);
         Assert.Equal("jellyfin crashed (exit code 1)", crashed.Message);
         Assert.Single(store.History("docker", "die", "jellyfin", time.Now.AddMinutes(-1), true, time.Now));
 
-        time.Now += TimeSpan.FromSeconds(61);
+        time.Now += TimeSpan.FromSeconds(51); // 61 s after the die
         await restarted.RunDueChecksAsync();
         Assert.NotNull(store.OpenState("docker", "down", "jellyfin"));
 
@@ -123,6 +135,8 @@ public class DatabaseEventStoreTests(DatabaseFixture database) : IClassFixture<D
         var (_, engine) = await StartAsync(time, new RecordingSink());
         await engine.OutputAsync("docker", "event", EngineHarness.DockerRaw("kill", "jellyfin"), time.Now);
         await engine.OutputAsync("docker", "event", EngineHarness.DockerRaw("die", "vault", exitCode: 1), time.Now);
+        time.Now += TimeSpan.FromSeconds(10);
+        await engine.RunDueChecksAsync(); // unexpected_die is decided 10 s after the die
 
         time.Now += TimeSpan.FromHours(2);
         await engine.PruneAsync();

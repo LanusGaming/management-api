@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Management.Api.Features.Users;
 using Management.Api.Models;
 using Management.Api.Notifier;
 using Management.Api.Plugins.Loading;
@@ -21,6 +22,10 @@ public class AppDbContext : DbContext
     public DbSet<PendingCheck> PendingChecks { get; set; }
     public DbSet<OutgoingNotification> Notifications { get; set; }
 
+    // Logins (docs/api.md, section 3)
+    public DbSet<User> Users { get; set; }
+    public DbSet<Session> Sessions { get; set; }
+
     // Enums as lowercase text, so the tables read like the plugin files
     private static readonly ValueConverter<Severity, string> SeverityConverter =
         new(severity => severity.ToString().ToLower(), text => Enum.Parse<Severity>(text, true));
@@ -33,6 +38,18 @@ public class AppDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasIndex(u => u.Name).IsUnique();
+            entity.Property(u => u.Role).HasConversion(Lowercase<Role>());
+        });
+
+        modelBuilder.Entity<Session>(entity =>
+        {
+            entity.HasOne(s => s.User).WithMany().OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(s => s.UserId);
+        });
+
         // TimescaleDB requires the time column in every unique index of a hypertable; create_hypertable
         // adds its own index on RecordedAt.
         modelBuilder.Entity<ContainerMetric>()
