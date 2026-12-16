@@ -115,7 +115,7 @@ in the database. There are no tokens in the browser and nothing to refresh.
 |---|---|
 | `POST /user/login` | Body `{ "username", "password" }`. Creates a session and sets the cookie: `204`, or `401`. The only endpoint (besides `/hooks`) that works without a session |
 | `POST /user/logout` | Ends the current session and deletes the cookie: `204` |
-| `GET /user` | `{ "id", "name", "role" }`, or `401` when not logged in |
+| `GET /user` | `{ "id", "name", "role" }`, read from the database on each call; `401` when not logged in, or when the account was deleted (which also ends its sessions) |
 
 **WIP**
 
@@ -140,7 +140,9 @@ comes first. Every request counts as use; "last used" is written at most once a 
 `Sessions` (`Id` = SHA-256 of the cookie value, `UserId`, `CreatedAt`, `LastUsedAt`, `UserAgent`).
 Only the hash is stored, so a copy of the database can't be used to log in. All sessions are held
 in memory (loaded at startup, added on login, removed on logout); the database only keeps them across
-restarts, so session rows changed there by hand only count after a restart.
+restarts, so session rows changed there by hand only count after a restart. A session only stores its
+user's id, so name and role are never out of date; deleting a user must also end their sessions in
+memory.
 
 **Protection against other sites** (CSRF): requests that change something (`POST`, `PATCH`,
 `DELETE`) must carry an `Origin` header naming the dashboard's own address; otherwise `403`.

@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Management.Api.Data;
 using Management.Api.Features.Shared;
 using Microsoft.AspNetCore.Authorization;
@@ -39,7 +38,7 @@ public class UserController(AppDbContext db, SessionService sessions) : Controll
         if (user is null || !passwordMatches)
             return Problems.Create(401, "Wrong username or password").ToResult();
 
-        var token = await sessions.CreateAsync(user, Request.Headers.UserAgent.ToString());
+        var token = await sessions.CreateAsync(user.Id, Request.Headers.UserAgent.ToString());
         Response.Cookies.Append(SessionService.CookieName, token, CookieOptions(SessionService.MaxAge));
         return NoContent();
     }
@@ -56,10 +55,18 @@ public class UserController(AppDbContext db, SessionService sessions) : Controll
     }
 
     [HttpGet]
-    public UserResponse Get() => new(
-        long.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
-        User.FindFirstValue(ClaimTypes.Name)!,
-        User.FindFirstValue(ClaimTypes.Role)!);
+    public async Task<IActionResult> Get()
+    {
+        var id = User.UserId();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
+        if (user is null)
+        {
+            // The account was deleted while still logged in
+            await sessions.EndForUserAsync(id);
+            return Problems.Create(401, "This account no longer exists").ToResult();
+        }
+        return Ok(new UserResponse(user.Id, user.Name, user.Role.ToString().ToLowerInvariant()));
+    }
 
     // HttpOnly: scripts can't read it. Secure: HTTPS only. SameSite=Strict: not sent along when another
     // site links or posts here. Path=/api: not sent with pages and static files.

@@ -23,15 +23,11 @@ public sealed class SessionAuthenticationHandler(
         if (!Request.Cookies.TryGetValue(SessionService.CookieName, out var token) || string.IsNullOrEmpty(token))
             return AuthenticateResult.NoResult();
 
-        if (await sessions.ValidateAsync(token) is not { } user)
+        if (await sessions.ValidateAsync(token) is not { } userId)
             return AuthenticateResult.Fail("The session has ended");
 
-        var identity = new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new Claim(ClaimTypes.Name, user.Name),
-            new Claim(ClaimTypes.Role, user.Role.ToString().ToLowerInvariant()),
-        ], SchemeName);
+        // Only the id: name and role are looked up where they're needed
+        var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], SchemeName);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 
@@ -48,4 +44,10 @@ public sealed class SessionAuthenticationHandler(
         Response.StatusCode = status;
         await problems.WriteAsync(new ProblemDetailsContext { HttpContext = Context, ProblemDetails = Problems.Create(status, detail) });
     }
+}
+
+public static class ClaimsPrincipalExtensions
+{
+    // The logged-in user's id, in endpoints with [Authorize]
+    public static long UserId(this ClaimsPrincipal user) => long.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 }

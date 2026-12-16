@@ -37,9 +37,9 @@ public class SessionServiceTests(DatabaseFixture database)
     {
         var (sessions, _, user) = await StartAsync();
 
-        var token = await sessions.CreateAsync(user, "Firefox");
+        var token = await sessions.CreateAsync(user.Id, "Firefox");
 
-        Assert.Equal(new SessionUser(user.Id, "tester", Role.Admin), await sessions.ValidateAsync(token));
+        Assert.Equal(user.Id, await sessions.ValidateAsync(token));
         var row = await Row(token);
         Assert.NotNull(row);
         Assert.NotEqual(token, row.Id); // only the hash is stored
@@ -54,7 +54,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task Unknown_values_are_refused()
     {
         var (sessions, _, user) = await StartAsync();
-        await sessions.CreateAsync(user, null);
+        await sessions.CreateAsync(user.Id, null);
 
         Assert.Null(await sessions.ValidateAsync("not-a-session"));
     }
@@ -63,7 +63,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task An_unused_session_ends_after_7_days()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         time.Now += TimeSpan.FromDays(7);
         Assert.NotNull(await sessions.ValidateAsync(token)); // exactly 7 days: still valid, and now used again
@@ -77,7 +77,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task A_used_session_still_ends_30_days_after_login()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         for (var day = 6; day <= 30; day += 6)
         {
@@ -93,7 +93,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task Last_used_is_written_at_most_once_a_minute()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         time.Now += TimeSpan.FromSeconds(30);
         await sessions.ValidateAsync(token);
@@ -108,17 +108,17 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task A_restarted_api_still_knows_the_session()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         var afterRestart = await RestartAsync(time);
-        Assert.Equal(new SessionUser(user.Id, "tester", Role.Admin), await afterRestart.ValidateAsync(token));
+        Assert.Equal(user.Id, await afterRestart.ValidateAsync(token));
     }
 
     [DatabaseFact]
     public async Task A_logout_after_a_restart_stays_a_logout()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
         var afterRestart = await RestartAsync(time);
 
         // Before, the first check after a restart read the database, and a logout at that moment could be
@@ -134,7 +134,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task The_memory_is_the_authority_until_the_next_restart()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         // Rows changed by hand only count after a restart (docs/api.md, section 3)
         await database.NewContext().Sessions.ExecuteDeleteAsync();
@@ -146,7 +146,7 @@ public class SessionServiceTests(DatabaseFixture database)
     public async Task Ended_sessions_are_refused_after_a_restart_too()
     {
         var (sessions, time, user) = await StartAsync();
-        var token = await sessions.CreateAsync(user, null);
+        var token = await sessions.CreateAsync(user.Id, null);
 
         time.Now += TimeSpan.FromDays(8);
         var afterRestart = await RestartAsync(time); // loads it, although it ended while the API was down
@@ -155,12 +155,33 @@ public class SessionServiceTests(DatabaseFixture database)
     }
 
     [DatabaseFact]
+    public async Task Ending_a_users_sessions_leaves_other_users_logged_in()
+    {
+        var (sessions, _, user) = await StartAsync();
+        var db = database.NewContext();
+        var other = new User { Name = "other", PasswordHash = "unused", Role = Role.Viewer, CreatedAt = EngineHarness.Start };
+        db.Users.Add(other);
+        await db.SaveChangesAsync();
+        var first = await sessions.CreateAsync(user.Id, null);
+        var second = await sessions.CreateAsync(user.Id, null);
+        var others = await sessions.CreateAsync(other.Id, null);
+
+        await sessions.EndForUserAsync(user.Id);
+
+        Assert.Null(await sessions.ValidateAsync(first));
+        Assert.Null(await sessions.ValidateAsync(second));
+        Assert.Null(await Row(first));
+        Assert.Equal(other.Id, await sessions.ValidateAsync(others));
+        Assert.NotNull(await Row(others));
+    }
+
+    [DatabaseFact]
     public async Task Cleanup_deletes_ended_sessions_only()
     {
         var (sessions, time, user) = await StartAsync();
-        var old = await sessions.CreateAsync(user, null);
+        var old = await sessions.CreateAsync(user.Id, null);
         time.Now += TimeSpan.FromDays(8);
-        var recent = await sessions.CreateAsync(user, null);
+        var recent = await sessions.CreateAsync(user.Id, null);
 
         await sessions.DeleteExpiredAsync();
 
