@@ -232,9 +232,10 @@ container is created or removed.
 GET /metrics?metric=host.cpu.percent&range=24h&step=5m
 {
   "from": "…", "to": "…", "step": "5m",
-  "series": [
-    { "metric": "host.cpu.percent", "unit": "percent", "points": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …] }
-  ]
+  "units": { "host.cpu.percent": "percent" },
+  "series": {
+    "host.cpu.percent": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …]
+  }
 }
 ```
 
@@ -245,7 +246,9 @@ GET /metrics?metric=host.cpu.percent&range=24h&step=5m
 - `step` (optional): the bucket width. Without it, the finest the data has for that window: 1 s for
   the last day, then 1 min (30 days), 5 min (a year), 15 min. Too fine for the window is widened to
   the finest available; the response says which `step` was used.
-- Each series carries its `unit`, so charts of a container that no longer exists still format.
+- `series` is keyed by full metric name, like the live values, so both are read the same way
+  (`series[metric]`, `values[metric]`). Points are oldest first.
+- `units` gives each returned series' unit, so charts of a container that no longer exists still format.
 - Each point is `[time, average, min, max]`, a list rather than an object: a day at 1 s is 86,400
   points per series.
 

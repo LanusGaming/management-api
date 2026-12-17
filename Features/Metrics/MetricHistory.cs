@@ -9,8 +9,9 @@ namespace Management.Api.Features.Metrics;
 // GET /api/metrics: history of the host and the containers from the raw tables and their rollups
 public static class MetricHistory
 {
-    public sealed record Series(string Metric, string Unit, List<object[]> Points);
-    public sealed record Response(DateTimeOffset From, DateTimeOffset To, string Step, List<Series> Series);
+    // Keyed by full metric name, like the live values: series["host.cpu.percent"] = [[time, avg, min, max], …]
+    public sealed record Response(DateTimeOffset From, DateTimeOffset To, string Step,
+        Dictionary<string, string> Units, Dictionary<string, List<object[]>> Series);
 
     public static async Task<Response> QueryAsync(AppDbContext db, MetricSelection selection,
         DateTimeOffset from, DateTimeOffset to, TimeSpan? step, DateTimeOffset now)
@@ -19,28 +20,28 @@ public static class MetricHistory
         var containerWindow = HistoryWindow.Resolve("ContainerMetrics", from, to, step, now);
         var patterns = selection.Patterns.Select(p => p.ToLike()).ToArray();
 
-        var series = new List<Series>();
+        var response = new Response(from, to, Durations.Format(hostWindow.Width), [], []);
         if (selection.CanMatchHost)
-            AddAll(series, await HostRowsAsync(db, hostWindow, patterns), row => MetricNames.Host(row.Metric), row => row.Metric);
+            foreach (var row in await HostRowsAsync(db, hostWindow, patterns))
+                Add(response, MetricNames.Host(row.Metric), row);
 
         var containerMetrics = selection.ContainerMetrics;
         if (containerMetrics.Count > 0)
-            AddAll(series, await ContainerRowsAsync(db, containerWindow, containerMetrics, patterns),
-                row => MetricNames.Container(row.Series, row.Metric), row => row.Metric);
+            foreach (var row in await ContainerRowsAsync(db, containerWindow, containerMetrics, patterns))
+                Add(response, MetricNames.Container(row.Series, row.Metric), row);
 
-        return new Response(from, to, Durations.Format(hostWindow.Width), series);
+        return response;
     }
 
-    // Rows come sorted by series and time, so each series' rows follow each other
-    private static void AddAll(List<Series> series, List<HistoryRow> rows, Func<HistoryRow, string> name, Func<HistoryRow, string> metric)
+    // Rows come sorted by series and time, so each series' points end up oldest first
+    private static void Add(Response response, string name, HistoryRow row)
     {
-        foreach (var row in rows)
+        if (!response.Series.TryGetValue(name, out var points))
         {
-            var full = name(row);
-            if (series.Count == 0 || series[^1].Metric != full)
-                series.Add(new Series(full, MetricNames.Unit(metric(row)), []));
-            series[^1].Points.Add([DateTime.SpecifyKind(row.Bucket, DateTimeKind.Utc), row.Value, row.Min, row.Max]);
+            response.Series[name] = points = [];
+            response.Units[name] = MetricNames.Unit(row.Metric);
         }
+        points.Add([DateTime.SpecifyKind(row.Bucket, DateTimeKind.Utc), row.Value, row.Min, row.Max]);
     }
 
     // One row per metric and bucket; raw samples are aggregated directly, rollups combine their avg/min/max
