@@ -28,7 +28,7 @@ keeps working unchanged until its page is redesigned.
 | `GET /containers/{name}/logs` | WIP | log lines, and live | 4 |
 | `GET /metrics` | Now | metric history of the host and containers | 5 |
 | `GET /metrics/stream` | Now | metric values, live, every second | 5 |
-| `GET /metrics/available` | Now | every metric that exists, with its unit (formatting, widget settings) | 5 |
+| `GET /metrics/units` | Now | every metric that exists, with its unit (formatting, widget settings) | 5 |
 | `GET /events` | Now | events, newest first | 6 |
 | `GET /events/stream` | Now | events live, including problem and container changes | 6 |
 | `GET /events/{id}` | WIP | one event, for the detail page | 6 |
@@ -72,9 +72,10 @@ refines goes into query parameters.
   grouped into time buckets, `step` sets the bucket width (`1m`, `1h`).
 
 **JSON**
-- camelCase names. Times are RFC 3339 in UTC (`2026-12-16T10:24:48Z`).
+- camelCase names. Times are RFC 3339 in UTC (`2026-12-16T10:24:48Z`), except in metric points
+  (section 5).
 - Units are part of a field's name (`…Bytes`, `…Seconds`); a metric's unit is listed by
-  `/metrics/available` (section 5). Never guessed.
+  `/metrics/units` (section 5). Never guessed.
 - Enums are lowercase text: `running`, `critical`.
 
 **Lists** are an object, never a bare array, newest first:
@@ -208,10 +209,10 @@ nothing has to be split apart or escaped. One catch: Docker allows dots in conta
 `container.jellyfin.*` would also match a container called `jellyfin.old` (no container on this server
 has a dot in its name).
 
-### Available metrics
+### Units
 
 ```
-GET /metrics/available
+GET /metrics/units
 { "items": [
     { "metric": "host.cpu.percent", "unit": "percent" },
     { "metric": "host.net.br0.rx", "unit": "bytesPerSecond" },
@@ -226,31 +227,31 @@ The API is the only place that knows them; the dashboard formats values by unit 
 in widget settings from this list. It changes rarely: the dashboard keeps it and reloads it when a
 container is created or removed.
 
+### Points: one shape for history and live
+
+Both answer an object keyed by full metric name, each with its points, oldest first:
+
+```
+{ "host.cpu.percent": [ { "time": 1766052000000, "avg": 21.4, "min": 3.0, "max": 88.2 }, … ] }
+```
+
+A point is one bucket: when it starts, and the average, smallest and largest value in it. `time` is in
+milliseconds since 1970 (UTC) instead of the usual RFC 3339, so charts can use it directly. A metric
+without data is left out.
+
 ### History
 
 ```
 GET /metrics?metric=host.cpu.percent&range=24h&step=5m
-{
-  "from": "…", "to": "…", "step": "5m",
-  "units": { "host.cpu.percent": "percent" },
-  "series": {
-    "host.cpu.percent": [["2026-12-16T09:00:00Z", 21.4, 3.0, 88.2], …]
-  }
-}
 ```
 
 - **Window**: default `range=1h`.
-- `step` reads the coarsest rollup that still has that much detail. Rollups are filled by
-  TimescaleDB jobs every bucket interval, so their most recent bucket may still be missing; without
-  `step`, the last day comes from the raw samples, up to the current second.
-- `step` (optional): the bucket width. Without it, the finest the data has for that window: 1 s for
-  the last day, then 1 min (30 days), 5 min (a year), 15 min. Too fine for the window is widened to
-  the finest available; the response says which `step` was used.
-- `series` is keyed by full metric name, like the live values, so both are read the same way
-  (`series[metric]`, `values[metric]`). Points are oldest first.
-- `units` gives each returned series' unit, so charts of a container that no longer exists still format.
-- Each point is `[time, average, min, max]`, a list rather than an object: a day at 1 s is 86,400
-  points per series.
+- **`step`**: the bucket width. Buckets start at whole multiples of it. How fine it can be depends on
+  how far back the window goes: 1 s up to a day, 1 min up to 30 days, 5 min up to a year, then 15 min.
+  It has to be a multiple of that resolution; anything else is a `400`, never changed silently, since
+  the answer doesn't repeat the step. Without `step`: the finest there is for the window.
+- `step` reads the coarsest rollup it's a multiple of. Rollups are filled by TimescaleDB jobs every
+  bucket interval, so their most recent bucket may still be missing.
 
 ### Live
 
@@ -258,10 +259,9 @@ GET /metrics?metric=host.cpu.percent&range=24h&step=5m
 GET /metrics/stream?metric=host.cpu.percent&metric=container.jellyfin.net.rx
 ```
 
-Every second one message: `event: metrics`,
-`data: { "time": "…", "values": { "host.cpu.percent": 23.1, "container.jellyfin.net.rx": 51200 } }`.
-The first message comes right after connecting, so this is also how a widget gets a current value.
-Units aren't repeated every second: they come from `/metrics/available`. Only running containers have
+Every second one message, `event: metrics`, with one point per metric: the newest sample, so `avg`, `min`
+and `max` are equal and `time` is when it was measured. The first message comes right after connecting;
+it's `{}` if nothing has been measured yet (right after the API started). Only running containers have
 live values.
 
 ## 6. Events and problems

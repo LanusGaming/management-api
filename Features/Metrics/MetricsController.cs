@@ -21,12 +21,12 @@ public class MetricsController(
 {
     private static readonly TimeSpan DefaultRange = TimeSpan.FromHours(1);
 
-    public sealed record AvailableMetric(string Metric, string Unit);
+    public sealed record MetricUnit(string Metric, string Unit);
 
     // Every series that exists now, with its unit: the host's metrics and those of every container
     // Docker knows
-    [HttpGet("available")]
-    public async Task<ListResponse<AvailableMetric>> Available([FromQuery] string[] metric, CancellationToken cancellationToken)
+    [HttpGet("units")]
+    public async Task<ListResponse<MetricUnit>> Units([FromQuery] string[] metric, CancellationToken cancellationToken)
     {
         var selection = MetricSelection.From(metric);
         var names = new List<(string Full, string Metric)>();
@@ -36,8 +36,8 @@ public class MetricsController(
             foreach (var name in MetricNames.ContainerColumns.Keys)
                 names.Add((MetricNames.Container(container, name), name));
 
-        return new ListResponse<AvailableMetric>(
-            [.. names.Where(n => selection.Matches(n.Full)).Select(n => new AvailableMetric(n.Full, MetricNames.Unit(n.Metric)))], null);
+        return new ListResponse<MetricUnit>(
+            [.. names.Where(n => selection.Matches(n.Full)).Select(n => new MetricUnit(n.Full, MetricNames.Unit(n.Metric)))], null);
     }
 
     // History: ?metric=host.cpu.percent&metric=container.jellyfin.*&range=24h&step=5m
@@ -49,7 +49,7 @@ public class MetricsController(
         var errors = new Dictionary<string, string[]>();
         var selection = MetricSelection.From(metric);
         var now = time.GetUtcNow();
-        var window = TimeWindow.Parse(range, from, to, DefaultRange, now, out var windowError);
+        var period = TimeWindow.Parse(range, from, to, DefaultRange, now, out var windowError);
         if (windowError is not null)
             errors["range"] = [windowError];
         TimeSpan? width = null;
@@ -59,10 +59,17 @@ public class MetricsController(
             if (width is null)
                 errors["step"] = [$"Invalid step '{step}', expected a number and a unit, e.g. 1m or 1h"];
         }
-        if (errors.Count > 0)
-            return Problems.InvalidInput("Some parameters are invalid", errors).ToResult();
+        HistoryWindow? window = null;
+        if (period is { } p && !errors.ContainsKey("step"))
+        {
+            window = HistoryWindow.Resolve(p.From, p.To, width, now, out var stepError);
+            if (stepError is not null)
+                errors["step"] = [stepError];
+        }
+        if (window is null || errors.Count > 0)
+            return Problems.InvalidInput(errors.Values.First()[0], errors).ToResult();
 
-        return Ok(await MetricHistory.QueryAsync(db, selection, window!.Value.From, window.Value.To, width, now));
+        return Ok(await MetricHistory.QueryAsync(db, selection, window));
     }
 
     // Live: every second the current values of the selection; the first message right away
@@ -89,33 +96,29 @@ public class MetricsController(
 // The current values, from the collectors' latest samples, by full name
 public static class LiveMetrics
 {
-    public sealed record Message(DateTimeOffset? Time, Dictionary<string, double> Values);
-
-    public static Message Select(HostSummary? host, List<ContainerSummary>? containers, MetricSelection selection)
+    public static Dictionary<string, Point[]> Select(HostSummary? host, List<ContainerSummary>? containers, MetricSelection selection)
     {
-        var values = new Dictionary<string, double>();
+        var metrics = new Dictionary<string, Point[]>();
 
-        void Add(string name, double? value)
+        void Add(string name, double? value, DateTime recordedAt)
         {
-            if (value is { } number && selection.Matches(name))
-                values[name] = number;
+            if (value is { } v && selection.Matches(name))
+                metrics[name] = [new Point(Point.Milliseconds(recordedAt), v, v, v)];
         }
 
         foreach (var (metric, value) in host?.Metrics ?? [])
-            Add(MetricNames.Host(metric), value);
+            Add(MetricNames.Host(metric), value, host!.RecordedAt);
 
         foreach (var c in containers?.Where(c => c.Status == "running") ?? [])
         {
-            Add(MetricNames.Container(c.ContainerName, "cpu.percent"), c.CpuPercent);
-            Add(MetricNames.Container(c.ContainerName, "memory.used"), c.MemoryBytes);
-            Add(MetricNames.Container(c.ContainerName, "net.rx"), c.NetworkRxBytesPerSecond);
-            Add(MetricNames.Container(c.ContainerName, "net.tx"), c.NetworkTxBytesPerSecond);
-            Add(MetricNames.Container(c.ContainerName, "file.read"), c.FileReadBytesPerSecond);
-            Add(MetricNames.Container(c.ContainerName, "file.write"), c.FileWriteBytesPerSecond);
+            Add(MetricNames.Container(c.ContainerName, "cpu.percent"), c.CpuPercent, c.RecordedAt);
+            Add(MetricNames.Container(c.ContainerName, "memory.used"), c.MemoryBytes, c.RecordedAt);
+            Add(MetricNames.Container(c.ContainerName, "net.rx"), c.NetworkRxBytesPerSecond, c.RecordedAt);
+            Add(MetricNames.Container(c.ContainerName, "net.tx"), c.NetworkTxBytesPerSecond, c.RecordedAt);
+            Add(MetricNames.Container(c.ContainerName, "file.read"), c.FileReadBytesPerSecond, c.RecordedAt);
+            Add(MetricNames.Container(c.ContainerName, "file.write"), c.FileWriteBytesPerSecond, c.RecordedAt);
         }
 
-        var times = new[] { host?.RecordedAt, containers?.FirstOrDefault()?.RecordedAt }.OfType<DateTime>().ToList();
-        DateTimeOffset? newest = times.Count > 0 ? new DateTimeOffset(DateTime.SpecifyKind(times.Max(), DateTimeKind.Utc)) : null;
-        return new Message(newest, values);
+        return metrics;
     }
 }

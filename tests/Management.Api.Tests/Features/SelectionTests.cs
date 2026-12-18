@@ -135,12 +135,40 @@ public class MetricSelectionTests
         var message = LiveMetrics.Select(host, containers,
             MetricSelection.From(["host.cpu.percent", "container.*.net.rx", "container.*.file.read"]));
 
-        Assert.Equal(EngineHarness.Start, message.Time);
-        Assert.Equal(new Dictionary<string, double>
-        {
-            ["host.cpu.percent"] = 23,
-            ["container.jellyfin.net.rx"] = 512, // no file I/O value: left out; the stopped container has none
-        }, message.Values);
+        Assert.Equal(["host.cpu.percent", "container.jellyfin.net.rx"], message.Keys); // no file I/O value: left out; the stopped container has none
+        Assert.Equal(new Point(EngineHarness.Start.ToUnixTimeMilliseconds(), 23, 23, 23), Assert.Single(message["host.cpu.percent"]));
+        Assert.Equal(512, Assert.Single(message["container.jellyfin.net.rx"]).Avg);
+        Assert.Empty(LiveMetrics.Select(null, null, MetricSelection.From([])));        // nothing measured yet
+    }
+}
+
+public class HistoryWindowTests
+{
+    [Theory]
+    [InlineData(1, null, "", 1)]            // the last day: raw samples
+    [InlineData(1, 7, "", 7)]
+    [InlineData(1, 300, "5m", 300)]         // the coarsest source that fits
+    [InlineData(7, null, "1m", 60)]
+    [InlineData(7, 180, "1m", 180)]         // any multiple, not rounded to 5m
+    [InlineData(7, 5400, "15m", 5400)]
+    [InlineData(400, 900, "15m", 900)]
+    public void Steps_are_kept_exactly(int days, int? step, string suffix, int width)
+    {
+        var now = EngineHarness.Start;
+        var window = HistoryWindow.Resolve(now.AddDays(-days), now, step is { } s ? TimeSpan.FromSeconds(s) : null, now, out var error);
+        Assert.Null(error);
+        Assert.Equal((suffix, TimeSpan.FromSeconds(width)), (window!.TableSuffix, window.Width));
+    }
+
+    [Theory]
+    [InlineData(7, 1, "A step of 1s isn't available for this period: use 1m or a multiple of it")]
+    [InlineData(7, 90, "A step of 90s isn't available for this period: use 1m or a multiple of it")]
+    [InlineData(400, 300, "A step of 5m isn't available for this period: use 15m or a multiple of it")]
+    public void Steps_without_data_are_refused(int days, int step, string expected)
+    {
+        var now = EngineHarness.Start;
+        Assert.Null(HistoryWindow.Resolve(now.AddDays(-days), now, TimeSpan.FromSeconds(step), now, out var error));
+        Assert.Equal(expected, error);
     }
 }
 

@@ -9,39 +9,29 @@ namespace Management.Api.Features.Metrics;
 // GET /api/metrics: history of the host and the containers from the raw tables and their rollups
 public static class MetricHistory
 {
-    // Keyed by full metric name, like the live values: series["host.cpu.percent"] = [[time, avg, min, max], …]
-    public sealed record Response(DateTimeOffset From, DateTimeOffset To, string Step,
-        Dictionary<string, string> Units, Dictionary<string, List<object[]>> Series);
-
-    public static async Task<Response> QueryAsync(AppDbContext db, MetricSelection selection,
-        DateTimeOffset from, DateTimeOffset to, TimeSpan? step, DateTimeOffset now)
+    public static async Task<Dictionary<string, List<Point>>> QueryAsync(AppDbContext db, MetricSelection selection, HistoryWindow window)
     {
-        var hostWindow = HistoryWindow.Resolve("HostMetrics", from, to, step, now);
-        var containerWindow = HistoryWindow.Resolve("ContainerMetrics", from, to, step, now);
         var patterns = selection.Patterns.Select(p => p.ToLike()).ToArray();
+        var metrics = new Dictionary<string, List<Point>>();
 
-        var response = new Response(from, to, Durations.Format(hostWindow.Width), [], []);
         if (selection.CanMatchHost)
-            foreach (var row in await HostRowsAsync(db, hostWindow, patterns))
-                Add(response, MetricNames.Host(row.Metric), row);
+            foreach (var row in await HostRowsAsync(db, window, patterns))
+                Add(metrics, MetricNames.Host(row.Metric), row);
 
         var containerMetrics = selection.ContainerMetrics;
         if (containerMetrics.Count > 0)
-            foreach (var row in await ContainerRowsAsync(db, containerWindow, containerMetrics, patterns))
-                Add(response, MetricNames.Container(row.Series, row.Metric), row);
+            foreach (var row in await ContainerRowsAsync(db, window, containerMetrics, patterns))
+                Add(metrics, MetricNames.Container(row.Series, row.Metric), row);
 
-        return response;
+        return metrics;
     }
 
-    // Rows come sorted by series and time, so each series' points end up oldest first
-    private static void Add(Response response, string name, HistoryRow row)
+    // Rows come sorted by metric and time, so each metric's points end up oldest first
+    private static void Add(Dictionary<string, List<Point>> metrics, string name, HistoryRow row)
     {
-        if (!response.Series.TryGetValue(name, out var points))
-        {
-            response.Series[name] = points = [];
-            response.Units[name] = MetricNames.Unit(row.Metric);
-        }
-        points.Add([DateTime.SpecifyKind(row.Bucket, DateTimeKind.Utc), row.Value, row.Min, row.Max]);
+        if (!metrics.TryGetValue(name, out var points))
+            metrics[name] = points = [];
+        points.Add(new Point(Point.Milliseconds(row.Bucket), row.Value, row.Min, row.Max));
     }
 
     // One row per metric and bucket; raw samples are aggregated directly, rollups combine their avg/min/max
@@ -61,7 +51,7 @@ public static class MetricHistory
         // Only table and column names from the fixed lists above go into the text; values are parameters
         var sql = $"""
             SELECT '' AS "Series", "Metric", time_bucket(@width, {window.TimeColumn}) AS "Bucket", {aggregates}
-            FROM "{window.Table}"
+            FROM "{window.Table("HostMetrics")}"
             WHERE {window.TimeColumn} >= @from AND {window.TimeColumn} < @to {filter}
             GROUP BY 2, 3
             ORDER BY 2, 3
@@ -93,7 +83,7 @@ public static class MetricHistory
         var sql = $"""
             SELECT c."ContainerName" AS "Series", m."Metric", time_bucket(@width, {time}) AS "Bucket",
                 avg(m."Avg") AS "Value", min(m."Min") AS "Min", max(m."Max") AS "Max"
-            FROM "{window.Table}" c
+            FROM "{window.Table("ContainerMetrics")}" c
             CROSS JOIN LATERAL (VALUES {values}) AS m("Metric", "Avg", "Min", "Max")
             WHERE {time} >= @from AND {time} < @to AND m."Avg" IS NOT NULL {filter}
             GROUP BY 1, 2, 3

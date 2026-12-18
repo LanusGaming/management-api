@@ -36,13 +36,14 @@ public class MetricHistoryQueryTests(DatabaseFixture database)
 
         var selection = MetricSelection.From(["host.cpu.*", "container.host.memory.used", "host.cpu.percent"]); // the last overlaps the first
         // No step: the raw 1-second samples (the 1-minute rollup is filled later by a TimescaleDB job)
-        var result = await MetricHistory.QueryAsync(db, selection, now.AddHours(-1), now, null, now);
+        var window = HistoryWindow.Resolve(now.AddHours(-1), now, null, now, out _)!;
+        var result = await MetricHistory.QueryAsync(db, selection, window);
 
-        Assert.Equal("1s", result.Step);
-        Assert.Equal(["host.cpu.percent", "container.host.memory.used"], result.Series.Keys);
-        Assert.Equal(new Dictionary<string, string> { ["host.cpu.percent"] = "percent", ["container.host.memory.used"] = "bytes" }, result.Units);
-        Assert.Equal(3, result.Series["host.cpu.percent"].Count);              // not doubled by the overlap
-        Assert.Equal([10.0, 10.0, 10.0], result.Series["host.cpu.percent"][0][1..]); // average, min, max
+        Assert.Equal(TimeSpan.FromSeconds(1), window.Width);
+        Assert.Equal(["host.cpu.percent", "container.host.memory.used"], result.Keys);
+        Assert.Equal(3, result["host.cpu.percent"].Count);                     // not doubled by the overlap
+        Assert.Equal([10.0, 20.0, 30.0], result["host.cpu.percent"].Select(p => p.Avg)); // oldest first
+        Assert.Equal(1000, result["host.cpu.percent"][1].Time - result["host.cpu.percent"][0].Time);
     }
 }
 

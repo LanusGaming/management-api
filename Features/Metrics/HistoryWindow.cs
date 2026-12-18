@@ -1,10 +1,11 @@
+using Management.Api.Features.Shared;
 using Npgsql;
 
 namespace Management.Api.Features.Metrics;
 
-// Which table a history request reads and how wide its buckets are. The raw tables (host and containers)
+// Which tables a history request reads and how wide its buckets are. The raw tables (host and containers)
 // have the same 1m/5m/15m rollups.
-public sealed record HistoryWindow(DateTime From, DateTime To, string Table, bool IsRaw, TimeSpan Width)
+public sealed record HistoryWindow(DateTime From, DateTime To, string TableSuffix, bool IsRaw, TimeSpan Width)
 {
     // Where history comes from, finest first: raw samples and the rollups from the HostAndFileMetrics
     // migration, each only reaching back as far as its retention policy.
@@ -16,27 +17,26 @@ public sealed record HistoryWindow(DateTime From, DateTime To, string Table, boo
         ("15m", false, TimeSpan.FromMinutes(15), TimeSpan.MaxValue),
     ];
 
-    // Bucket widths a response can have. Fixed steps keep buckets lined up between requests, and only
-    // multiples of the source's resolution are used, so every bucket combines the same number of rows.
-    private static readonly TimeSpan[] Widths =
-        [.. new[] { 1, 2, 5, 10, 15, 30 }.Select(s => TimeSpan.FromSeconds(s)),
-         .. new[] { 1, 2, 5, 10, 15, 30 }.Select(m => TimeSpan.FromMinutes(m)),
-         .. new[] { 1, 2, 3, 6, 12 }.Select(h => TimeSpan.FromHours(h)),
-         .. new[] { 1, 2, 7 }.Select(d => TimeSpan.FromDays(d))];
-
     // Without a step: the finest source that covers `from`, at its own resolution. With one: the coarsest
-    // source that still gives that much detail (cheaper), and the next fixed width at least that wide.
-    public static HistoryWindow Resolve(string rawTable, DateTimeOffset from, DateTimeOffset to, TimeSpan? step, DateTimeOffset now)
+    // source it's a multiple of (cheaper to read). A step no source can deliver is refused, never changed:
+    // the answer doesn't say which step it has, so the client has to be able to rely on it.
+    public static HistoryWindow? Resolve(DateTimeOffset from, DateTimeOffset to, TimeSpan? step, DateTimeOffset now, out string? error)
     {
-        var desired = step ?? TimeSpan.Zero;
+        error = null;
         var covering = Sources.Where(s => s.Retention >= now - from).ToList();
-        var source = covering.LastOrDefault(s => s.Resolution <= desired, covering.First());
-        var width = Widths.FirstOrDefault(w => w >= desired && w >= source.Resolution && w.Ticks % source.Resolution.Ticks == 0);
-        if (width == default)
-            width = TimeSpan.FromDays(Math.Ceiling(desired.TotalDays));
-
-        return new HistoryWindow(from.UtcDateTime, to.UtcDateTime, rawTable + source.Suffix, source.IsRaw, width);
+        var finest = covering[0];
+        var width = step ?? finest.Resolution;
+        var source = covering.LastOrDefault(s => width > TimeSpan.Zero && width.Ticks % s.Resolution.Ticks == 0);
+        if (source == default)
+        {
+            var available = Durations.Format(finest.Resolution);
+            error = $"A step of {Durations.Format(width)} isn't available for this period: use {available} or a multiple of it";
+            return null;
+        }
+        return new HistoryWindow(from.UtcDateTime, to.UtcDateTime, source.Suffix, source.IsRaw, width);
     }
+
+    public string Table(string rawTable) => rawTable + TableSuffix;
 
     // Column holding a row's time in the chosen source
     public string TimeColumn => IsRaw ? "\"RecordedAt\"" : "\"Bucket\"";

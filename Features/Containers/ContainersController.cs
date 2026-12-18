@@ -74,7 +74,7 @@ public class ContainersController(DockerClient docker) : ControllerBase
     private async Task<DockerInspect?> InspectAsync(string idOrName, CancellationToken cancellationToken) =>
         await GetAsync<DockerInspect>($"/containers/{Uri.EscapeDataString(idOrName)}/json", cancellationToken);
 
-    // The names of all containers Docker knows, stopped ones too (also for /api/metrics/available)
+    // The names of all containers Docker knows, stopped ones too (also for /api/metrics/units)
     public static async Task<List<string>> NamesAsync(DockerClient docker, CancellationToken cancellationToken)
     {
         using var response = await docker.Http.GetAsync("/containers/json?all=true", cancellationToken);
