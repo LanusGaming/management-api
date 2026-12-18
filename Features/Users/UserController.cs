@@ -7,10 +7,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Management.Api.Features.Users;
 
-// The logged-in user (docs/api.md, section 3): log in, log out, who am I
+// The logged-in user (docs/api.md, section 3): who it is (GET), log in (POST), log out (DELETE). All of
+// them work without a valid session.
 [ApiController]
 [Route("api/user")]
-[Authorize]
+[AllowAnonymous]
 public class UserController(AppDbContext db, SessionService sessions) : ControllerBase
 {
     public const string LoginRateLimit = "login";
@@ -22,8 +23,7 @@ public class UserController(AppDbContext db, SessionService sessions) : Controll
     // (otherwise the answer time would tell which names exist)
     private static readonly string NoUserHash = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString());
 
-    [HttpPost("login")]
-    [AllowAnonymous]
+    [HttpPost]
     [EnableRateLimiting(LoginRateLimit)]
     public async Task<IActionResult> Login(LoginRequest request)
     {
@@ -43,9 +43,8 @@ public class UserController(AppDbContext db, SessionService sessions) : Controll
         return NoContent();
     }
 
-    // Works without a valid session too, so an ended session's cookie still gets deleted
-    [HttpPost("logout")]
-    [AllowAnonymous]
+    // Without a valid session too, so an ended session's cookie still gets deleted
+    [HttpDelete]
     public async Task<IActionResult> Logout()
     {
         if (Request.Cookies.TryGetValue(SessionService.CookieName, out var token) && !string.IsNullOrEmpty(token))
@@ -54,16 +53,21 @@ public class UserController(AppDbContext db, SessionService sessions) : Controll
         return NoContent();
     }
 
+    // null when nobody is logged in: that's an answer to "who is it", not an error. JsonResult, because
+    // Ok(null) would send an empty 204.
     [HttpGet]
     public async Task<IActionResult> Get()
     {
+        if (User.Identity?.IsAuthenticated is not true)
+            return new JsonResult(null);
+
         var id = User.UserId();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id);
         if (user is null)
         {
             // The account was deleted while still logged in
             await sessions.EndForUserAsync(id);
-            return Problems.Create(401, "This account no longer exists").ToResult();
+            return new JsonResult(null);
         }
         return Ok(new UserResponse(user.Id, user.Name, user.Role.ToString().ToLowerInvariant()));
     }

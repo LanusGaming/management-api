@@ -14,9 +14,9 @@ keeps working unchanged until its page is redesigned.
 
 | Endpoint | Status | Purpose | Section |
 |---|---|---|---|
-| `POST /user/login` | Now | log in: creates a session, sets the cookie | 3 |
-| `POST /user/logout` | Now | log out: ends the session, deletes the cookie | 3 |
-| `GET /user` | Now | yourself: id, name, role | 3 |
+| `GET /user` | Now | who is logged in: id, name, role, or `null` | 3 |
+| `POST /user` | Now | log in: creates a session, sets the cookie | 3 |
+| `DELETE /user` | Now | log out: ends the session, deletes the cookie | 3 |
 | `PATCH /user` | WIP | change your name or password | 3 |
 | `GET /user/sessions` | WIP | your active sessions | 3 |
 | `GET /users`, `POST /users` | WIP | admin: list, create users | 3 |
@@ -52,7 +52,7 @@ it has no numbers.
 - Nest only what **belongs to its parent** (`/users/{id}/sessions`), at most two levels deep.
 - Lowercase; several words are joined with hyphens.
 - **Actions** that aren't reading, creating, changing or deleting are `POST` to a verb under the
-  thing: `/containers/jellyfin/restart`, `/user/login` (the style of Docker and Gitea).
+  thing: `/containers/jellyfin/restart` (the style of Docker and Gitea).
 
 **Methods** express the intent on the same path: `GET` reads, `POST` creates (or runs an action),
 `PATCH` changes some fields, `DELETE` removes. `GET` never has a body; everything that selects or
@@ -115,9 +115,11 @@ in the database. There are no tokens in the browser and nothing to refresh.
 
 | Endpoint | |
 |---|---|
-| `POST /user/login` | Body `{ "username", "password" }`. Creates a session and sets the cookie: `204`, or `401`. The only endpoint (besides `/hooks`) that works without a session |
-| `POST /user/logout` | Ends the current session and deletes the cookie: `204` |
-| `GET /user` | `{ "id", "name", "role" }`, read from the database on each call; `401` when not logged in, or when the account was deleted (which also ends its sessions) |
+| `GET /user` | Who is logged in: `{ "id", "name", "role" }`, read from the database on each call. `null` when nobody is, or when the account was deleted (which also ends its sessions). Not a `401`: "nobody" is an answer to this question |
+| `POST /user` | Log in. Body `{ "username", "password" }`. Creates a session and sets the cookie: `204`, or `401` |
+| `DELETE /user` | Log out: ends the current session and deletes the cookie: `204`. It doesn't touch the account (that's `DELETE /users/{id}`) |
+
+These three and `/hooks` are the only endpoints that work without a session.
 
 **WIP**
 

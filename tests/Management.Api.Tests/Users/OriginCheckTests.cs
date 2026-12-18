@@ -56,8 +56,8 @@ public class OriginCheckTests
     [Fact]
     public async Task Logging_in_must_come_from_the_dashboard_too()
     {
-        Assert.False((await Run("POST", "/api/user/login", "https://evil.example", withCookie: false)).Passed);
-        Assert.True((await Run("POST", "/api/user/login", "https://dashboard.patrick-dev.net", withCookie: false)).Passed);
+        Assert.False((await Run("POST", "/api/user", "https://evil.example", withCookie: false)).Passed);
+        Assert.True((await Run("POST", "/api/user", "https://dashboard.patrick-dev.net", withCookie: false)).Passed);
     }
 
     [Fact]

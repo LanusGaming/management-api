@@ -59,7 +59,7 @@ All endpoints, their parameters, responses and errors are in [docs/api.md](docs/
 
 | Endpoint | |
 |---|---|
-| `POST /api/user/login`, `POST /api/user/logout`, `GET /api/user` | sessions in an HttpOnly cookie |
+| `GET /api/user`, `POST /api/user` (log in), `DELETE /api/user` (log out) | sessions in an HttpOnly cookie |
 | `GET /api/containers`, `GET /api/containers/{name}` | containers and their state, asked from Docker at request time |
 | `GET /api/metrics`, `GET /api/metrics/stream` | host and container metrics: history, and live every second |
 | `GET /api/events`, `GET /api/events/stream` | plugin events, problems and (live only) Docker's container changes |

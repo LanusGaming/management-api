@@ -15,7 +15,7 @@ public sealed class OriginCheck(RequestDelegate next)
         var request = context.Request;
         var changes = !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || HttpMethods.IsOptions(request.Method));
         var withSession = request.Cookies.ContainsKey(SessionService.CookieName)
-                          || request.Path.StartsWithSegments("/api/user/login");
+                          || request.Path.StartsWithSegments("/api/user");
 
         if (changes && withSession && !SameOrigin(request))
         {
